@@ -1,8 +1,8 @@
-name: Build JZ03 Linux 6.18 LTS
+name: Build JZ03 Linux 7.4 mainline
 on:
   workflow_dispatch:
   push:
-    branches: [main]
+    branches: [linux-7.4]
     paths:
       - 'configs/**'
       - 'dts/**'
@@ -37,6 +37,7 @@ jobs:
         run: |
           bash -n scripts/build-kernel.sh
           sh -n scripts/check-device.sh
+          sh -n scripts/check-cellular.sh
           python3 -m py_compile scripts/repack-boot.py
       - name: Build pinned Linux and verify options
         run: |
@@ -47,7 +48,7 @@ jobs:
         if: success()
         uses: actions/upload-artifact@v4
         with:
-          name: jz03-linux-6.18.71-experimental
+          name: jz03-linux-7.4-experimental
           path: dist/
           if-no-files-found: error
           retention-days: 30
@@ -55,7 +56,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: jz03-build-diagnostics
+          name: jz03-7.4-build-diagnostics
           path: |
             build.log
             dist/kernel.config
