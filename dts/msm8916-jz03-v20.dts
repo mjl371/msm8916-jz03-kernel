@@ -1,0 +1,43 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/dts-v1/;
+#include "msm8916-ufi.dtsi"
+#include <dt-bindings/input/input.h>
+
+/* Experimental JZ03 V20 board profile.
+ * Common hardware from upstream msm8916-ufi.dtsi; GPIOs measured by owner.
+ * Do not assume the JZ0145 v33 SIM-select circuitry matches JZ03.
+ */
+/ {
+    model = "JZ03 V20 4G Modem Stick (experimental)";
+    compatible = "xiaoxun,jz03-v20", "qcom,msm8916";
+};
+
+/delete-node/ &led_b;
+
+&button_restart {
+    label = "Reset";
+    gpios = <&tlmm 8 GPIO_ACTIVE_LOW>;
+    linux,code = <KEY_F1>;
+};
+
+&button_default {
+    pins = "gpio8";
+    bias-pull-up;
+};
+
+&led_r {
+    gpios = <&tlmm 6 GPIO_ACTIVE_HIGH>;
+};
+
+&led_g {
+    gpios = <&tlmm 7 GPIO_ACTIVE_HIGH>;
+};
+
+&gpio_leds_default {
+    pins = "gpio6", "gpio7";
+};
+
+&usb {
+    dr_mode = "peripheral";
+    /delete-property/ usb-role-switch;
+};
