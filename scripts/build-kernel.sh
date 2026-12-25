@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: GPL-2.0-only
 set -euo pipefail
 BASE=$(cd "$(dirname "$0")/.." && pwd)
-KVER=6.18.71
-EXPECTED=68322516d3972657bbf338e17fd1dcad276aa2ad
+KVER=7.4
+EXPECTED=87b69755cfd30f028f8f8822a7f1ea88036f7d88
 WORK=${WORK_DIR:-"$BASE/.build"}
 DIST=${DIST_DIR:-"$BASE/dist"}
 SRC="$WORK/linux-$KVER"
@@ -13,12 +13,16 @@ export ARCH=arm64 CROSS_COMPILE=${CROSS_COMPILE:-aarch64-linux-gnu-}
 export KBUILD_BUILD_USER=jz03-builder KBUILD_BUILD_HOST=ci
 mkdir -p "$WORK" "$DIST"
 if [[ ! -d "$SRC/.git" ]]; then
-  git clone --depth=1 --single-branch --branch "v$KVER" https://github.com/gregkh/linux.git "$SRC"
+  git clone --depth=1 --single-branch --branch "v$KVER" https://github.com/torvalds/linux.git "$SRC"
 fi
 test "$(git -C "$SRC" rev-parse HEAD)" = "$EXPECTED"
 export KBUILD_BUILD_TIMESTAMP="$(git -C "$SRC" show -s --format=%cI HEAD)"
 # Verify the upstream delay before building: equivalent to OpenXPlay 5.15 fix 5d44ab9e2042.
 grep -F 'usleep_range(1000, 10000);' "$SRC/drivers/bluetooth/btqcomsmd.c"
+# Only this board DTB is built. Name the fixed carveouts like the original
+# boot DTB so old bootloaders which match node paths see the expected names.
+sed -i 's/wcnss_mem: wcnss {/wcnss_mem: wcnss@8df00000 {/; s/venus_mem: venus {/venus_mem: venus@8e500000 {/; s/mba_mem: mba {/mba_mem: mba@8ea00000 {/' "$SRC/arch/arm64/boot/dts/qcom/msm8916.dtsi"
+grep -F 'mba_mem: mba@8ea00000 {' "$SRC/arch/arm64/boot/dts/qcom/msm8916.dtsi"
 cp "$BASE/dts/msm8916-jz03-v20.dts" "$SRC/arch/arm64/boot/dts/qcom/"
 grep -q 'msm8916-jz03-v20.dtb' "$SRC/arch/arm64/boot/dts/qcom/Makefile" ||
   printf '\ndtb-$(CONFIG_ARCH_QCOM) += msm8916-jz03-v20.dtb\n' >> "$SRC/arch/arm64/boot/dts/qcom/Makefile"
@@ -36,15 +40,15 @@ must() {
       return 1
     fi
 }
-for x in MODULES MODULE_UNLOAD ARCH_QCOM IKCONFIG_PROC DEVTMPFS DEVTMPFS_MOUNT MMC MMC_BLOCK MMC_SDHCI_MSM EXT4_FS EFI_PARTITION USB_GADGET USB_CHIPIDEA_UDC USB_CONFIGFS_RNDIS USB_CONFIGFS_ECM USB_CONFIGFS_NCM USB_CONFIGFS_MASS_STORAGE USB_CONFIGFS_F_FS USB_CONFIGFS_ACM BT_BREDR BT_LE BT_RFCOMM_TTY; do must "$x" y; done
-for x in BT BT_QCOMSMD BT_RFCOMM WCN36XX QCOM_WCNSS_PIL QCOM_WCNSS_CTRL QCOM_BAM_DMUX QCOM_Q6V5_MSS USB_CONFIGFS VIDEO_QCOM_VENUS; do must "$x" m; done
+for x in MODULES MODULE_UNLOAD ARCH_QCOM IKCONFIG_PROC DEVTMPFS DEVTMPFS_MOUNT MMC MMC_BLOCK MMC_SDHCI_MSM EXT4_FS EFI_PARTITION USB_GADGET USB_CHIPIDEA_UDC USB_CONFIGFS_RNDIS USB_CONFIGFS_ECM USB_CONFIGFS_NCM USB_CONFIGFS_MASS_STORAGE USB_CONFIGFS_F_FS USB_CONFIGFS_ACM QCOM_RMTFS_MEM QCOM_SMEM QRTR QRTR_SMD RPMSG_CHAR RPMSG_CTRL RPMSG_QCOM_SMD BT_BREDR BT_LE BT_RFCOMM_TTY; do must "$x" y; done
+for x in BT BT_QCOMSMD BT_RFCOMM WCN36XX QCOM_WCNSS_PIL QCOM_WCNSS_CTRL QCOM_BAM_DMUX QCOM_Q6V5_MSS RPMSG_WWAN_CTRL USB_CONFIGFS VIDEO_QCOM_VENUS; do must "$x" m; done
 make O="$OBJ" -j"${JOBS:-$(nproc)}" Image Image.gz qcom/msm8916-jz03-v20.dtb modules
 release=$(make -s O="$OBJ" kernelrelease)
 make O="$OBJ" INSTALL_MOD_PATH="$STAGE" INSTALL_MOD_STRIP=1 modules_install
 rm -f "$STAGE/lib/modules/$release/build" "$STAGE/lib/modules/$release/source"
 depmod -b "$STAGE" "$release"
 # Driver output check: no promise of working hardware until the actual device is tested.
-for mod in btqcomsmd rfcomm wcn36xx usb_f_mass_storage usb_f_rndis; do
+for mod in btqcomsmd rfcomm wcn36xx usb_f_mass_storage usb_f_rndis qcom_q6v5_mss qcom_bam_dmux rpmsg_wwan_ctrl; do
   find "$STAGE/lib/modules/$release" -name "$mod.ko*" | grep -q .
 done
 cp "$OBJ/arch/arm64/boot/Image" "$DIST/Image"
@@ -55,7 +59,7 @@ dtc -I dtb -O dts "$DIST/msm8916-jz03-v20.dtb" > "$DIST/msm8916-jz03-v20.compile
 tar -C "$STAGE" -czf "$DIST/linux-modules-$release.tar.gz" "lib/modules/$release"
 printf '%s\n' "$release" > "$DIST/kernel-release.txt"
 {
-  echo "source=https://github.com/gregkh/linux/tree/$EXPECTED"
+  echo "source=https://github.com/torvalds/linux/tree/$EXPECTED"
   echo "build_config_source=https://github.com/msm8916-mainline/linux/blob/ea3a5c52f8f62f6464b6cdc06b700f0704f1c04a/arch/arm64/configs/msm8916_defconfig"
   echo "builder_commit=$(git -C "$BASE" rev-parse HEAD)"
   echo "kernelrelease=$release"
@@ -65,6 +69,7 @@ printf '%s\n' "$release" > "$DIST/kernel-release.txt"
 cp "$BASE/BUILD.md" "$DIST/"
 cp "$BASE/scripts/repack-boot.py" "$DIST/"
 cp "$BASE/scripts/check-device.sh" "$DIST/"
+cp "$BASE/scripts/check-cellular.sh" "$DIST/"
 mkdir -p "$DIST/source-overlays"
 cp -r "$BASE/configs" "$BASE/dts" "$BASE/scripts" "$DIST/source-overlays/"
 cp "$SRC/COPYING" "$DIST/source-overlays/LINUX-COPYING"
