@@ -4,8 +4,8 @@
 #include <dt-bindings/input/input.h>
 
 /* Experimental JZ03 V20 board profile.
- * Common hardware from upstream msm8916-ufi.dtsi; GPIOs measured by owner.
- * Do not assume the JZ0145 v33 SIM-select circuitry matches JZ03.
+ * Common hardware from upstream msm8916-ufi.dtsi; GPIOs confirmed in both stock Android QCDT FDTs.
+ * Stock GPIO20/21 are exposed as low-default SIM controls, not automatically switched.
  */
 / {
     model = "JZ03 V20 4G Modem Stick (experimental)";
@@ -18,6 +18,8 @@
     label = "Reset";
     gpios = <&tlmm 8 GPIO_ACTIVE_LOW>;
     linux,code = <KEY_F1>;
+    debounce-interval = <15>;
+    wakeup-source;
 };
 
 &button_default {
@@ -34,10 +36,64 @@
 };
 
 &gpio_leds_default {
-    pins = "gpio6", "gpio7";
+    pins = "gpio6", "gpio7", "gpio20", "gpio21";
+    /delete-property/ bias-disable;
+    bias-pull-down;
 };
 
 &usb {
     dr_mode = "peripheral";
     /delete-property/ usb-role-switch;
+};
+
+// Match stock gpio-leds behavior, separate from actual LEDs. Physical SIM
+// selection polarity is NOT confirmed; both original defaults are off.
+/ {
+    leds {
+        dualsim-switch {
+            label = "dualsim_switch_gpio";
+            gpios = <&tlmm 21 GPIO_ACTIVE_HIGH>;
+            default-state = "off";
+            retain-state-suspended;
+        };
+        dualsim-hotdet {
+            label = "dualsim_hotdet_gpio";
+            gpios = <&tlmm 20 GPIO_ACTIVE_HIGH>;
+            default-state = "off";
+            retain-state-suspended;
+        };
+    };
+};
+
+// Reuse the fixed reservations seen in the known bootable Debian boot FDT.
+// The old board firmware had an enabled MSS node in the boot image, but its
+// runtime FDT had MSS disabled by the boot chain. Test bootloader policy too.
+&mpss {
+    status = "okay";
+    firmware-name = "mba.mbn", "modem.mdt";
+};
+&mpss_mem {
+    reg = <0x0 0x86800000 0x0 0x05500000>;
+    status = "okay";
+};
+&wcnss {
+    firmware-name = "wcnss.mdt";
+};
+&wcnss_mem {
+    /delete-property/ size;
+    /delete-property/ alignment;
+    /delete-property/ alloc-ranges;
+    reg = <0x0 0x8df00000 0x0 0x00600000>;
+};
+&venus_mem {
+    /delete-property/ size;
+    /delete-property/ alignment;
+    /delete-property/ alloc-ranges;
+    reg = <0x0 0x8e500000 0x0 0x00500000>;
+};
+&mba_mem {
+    /delete-property/ size;
+    /delete-property/ alignment;
+    /delete-property/ alloc-ranges;
+    reg = <0x0 0x8ea00000 0x0 0x00100000>;
 };
