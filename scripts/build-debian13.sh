@@ -17,6 +17,7 @@ for opt in BLK_DEV_INITRD RD_GZIP MMC MMC_BLOCK MMC_SDHCI_MSM EXT4_FS EFI_PARTIT
   grep -qx "CONFIG_$opt=y" "$KERNEL/kernel.config"
 done
 ROOT=$(mktemp -d /tmp/jz03-rootfs.XXXXXXXX)
+chmod 0755 "$ROOT" # Target root directory must be traversable by _apt and non-root users.
 cleanup() {
   for m in dev/pts dev sys proc; do mountpoint -q "$ROOT/$m" && umount "$ROOT/$m" || true; done
   if ! grep -Fq " $ROOT/" /proc/mounts; then rm -rf -- "$ROOT"; fi
