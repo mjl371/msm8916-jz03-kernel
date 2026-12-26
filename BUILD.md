@@ -38,7 +38,7 @@
 - [OpenXPlay UFI003 Device Support](https://github.com/OpenXPlay/OpenXPlay-Hardware/tree/main/UFI003) 的用户空间 bt-guard、配对窗口切换 Secure Connections、Wi-Fi 省电和 NM 扫描 MAC 策略不属于内核补丁；不把针对 5.15 的预编译 ko 装到新内核，也不自动覆盖 JZ03 Debian 的服务或固件。可在实机验证后再适配其 guard，正常保持 Secure Connections 开启，配对故障时才临时诊断（降低配对安全性），不要长期关闭。没有实测不能保证 0x05 消失。
 
 ## GitHub Actions
-`main` 分支 push 或手工 Run workflow 时，`.github/workflows/build-kernel.yml` 以 `kernel`（6.18.71 / 7.4）× `variant`（4g / nomodem）矩阵并行构建 4 份产物，共享同一次运行的 `github.run_number`。构建产物包含：
+`main` 分支 push 或手工 Run workflow 时，`.github/workflows/build-kernel.yml` 以 `kernel`（6.18.71 / 7.4）× `variant`（4g / nomodem）矩阵并行构建 4 份产物，共享同一次运行的 `github.run_number`；`.github/workflows/build-debian13.yml` 固定使用 7.4 4G 内核构建 Debian 13 USB root 调试镜像（见 [DEBIAN13.md](DEBIAN13.md)）。构建产物包含：
 - Image / Image.gz / Image.gz-dtb；
 - msm8916-jz03.dtb 与反编译 DTS；
 - linux-modules-<kernelrelease>.tar.gz、kernel.config、kernel-release.txt、build-info.txt、SHA256SUMS；
