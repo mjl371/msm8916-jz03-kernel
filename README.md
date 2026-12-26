@@ -2,6 +2,10 @@
 
 `main` 分支同时整合 [Linux 6.18.71 LTS](https://github.com/gregkh/linux/tree/68322516d3972657bbf338e17fd1dcad276aa2ad) 和 [Linux 7.4 mainline](https://github.com/torvalds/linux/tree/87b69755cfd30f028f8f8822a7f1ea88036f7d88) 两个固定版本，以及 [Debian 13 USB root 调试镜像构建](DEBIAN13.md)。在 [Actions](https://github.com/mjl371/msm8916-jz03-kernel/actions) 选择 `Build JZ03 Linux 6.18 LTS and 7.4 mainline` 运行一次工作流（或推送内核配置、设备树、脚本、BUILD.md、工作流修改到 `main`），会以 `KVER × VARIANT` 矩阵并行编译 4 份产物：两个内核版本各含 4g 与 nomodem 两版；`Build JZ03 Debian 13 USB root debug` 则基于固定 7.4 4G 内核构建 Debian 13 镜像。
 
+## LK1ST 引导器
+
+[JZ03 独立实验构建](lk1st/README.md) 使用 GPIO8 上电按键进入 Fastboot 的配置。仅供开发验证，不随内核刷写。
+
 ## 选择版本
 
 | 内核版本 | 上游 | 板级差异 |

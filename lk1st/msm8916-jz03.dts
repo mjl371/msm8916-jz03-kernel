@@ -1,0 +1,24 @@
+// SPDX-License-Identifier: BSD-3-Clause
+#include <skeleton64.dtsi>
+#include <lk2nd.dtsi>
+
+/ {
+    qcom,msm-id = <QCOM_ID_MSM8916 0>;
+    qcom,board-id = <QCOM_BOARD_ID_MTP 0x100>;
+};
+
+&lk2nd {
+    jz03 {
+        model = "JZ03 4G Modem Stick";
+        compatible = "xiaoxun,jz03";
+        lk2nd,dtb-files = "msm8916-jz03", "msm8916-jz03-v20";
+        gpio-keys {
+            compatible = "gpio-keys";
+            reset {
+                // LK1ST samples HOME on boot. Debian uses its own KEY_F1 map.
+                lk2nd,code = <KEY_HOME>;
+                gpios = <&tlmm 8 (GPIO_ACTIVE_LOW | GPIO_PULL_UP)>;
+            };
+        };
+    };
+};

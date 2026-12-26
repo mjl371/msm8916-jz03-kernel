@@ -1,0 +1,31 @@
+name: Build JZ03 LK1ST aboot (experimental)
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'lk1st/**'
+      - '.github/workflows/build-lk1st.yml'
+permissions:
+  contents: read
+jobs:
+  aboot:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: lk1st
+      - name: Install ARM bare-metal toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends gcc-arm-none-eabi binutils-arm-none-eabi device-tree-compiler libfdt-dev python3-cryptography build-essential
+      - name: Compile LK1ST and verify JZ03 image
+        run: bash lk1st/build.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: jz03-lk1st-23.1-experimental-b${{ github.run_number }}
+          path: lk1st-dist/
+          if-no-files-found: error
+          retention-days: 30

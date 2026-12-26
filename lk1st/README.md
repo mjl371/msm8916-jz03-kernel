@@ -1,0 +1,11 @@
+# JZ03 LK1ST 实验构建
+
+在 Actions 选择 **Build JZ03 LK1ST aboot (experimental)**，在 main 上手动运行，或修改本目录触发。工作流仅编译和检查，不连接设备，不改写分区。它与 Linux 内核、Debian 镜像的构建相互独立。
+
+目标是 MSM8916、512 MiB MTP 的 JZ03。按住 Reset 再上电，LK1ST 初始化时采样 TLMM GPIO8（上拉，低有效），将按下映射到 KEY_HOME，走上游 Fastboot 分支。松开按键正常上电使用上游启动流程。Linux 接管后使用自己的 KEY_F1 配置。这里没有把 Reset 配置为 9008，也没有修改短接线路。
+
+- 基于 [LK1ST 23.1](https://github.com/msm8916-mainline/lk2nd/tree/23.1)，目标 lk1st-msm8916，固定选择 xiaoxun,jz03。提交和工具版本写入 build-info.txt。
+- 产物含实验性 MBN、内嵌 DTB、反编译 DTS、ELF 信息、校验结果与 SHA256SUMS。解压后用 `sha256sum -c SHA256SUMS` 校验。脚本检查 1 MiB 分区上限、ARM32 入口 0x8f600000、加载范围、板型及最终装载段中的完整按键 DTB。
+- [qtestsign](https://github.com/msm8916-mainline/qtestsign) 只提供非安全启动开发板的 MBN v3 测试封装，不含厂商签名。Fastboot unlocked 不代表上一级引导器接受该文件。未验证本机 SBL、固件安全启动状态、实际启动、USB 枚举和复位键行为。
+- **不要将此实验产物当作可直接刷写的镜像。** 它属于 aboot，不是 Linux boot.img，不能用 fastboot boot 验证。错误的 aboot 可能同时导致系统和 Fastboot 无法启动。验证前需保留原机完整备份并确认独立救援途径。
+- 本地构建需 Linux 大小写敏感文件系统及 ARM 裸机工具链，依赖见工作流。在新的仓库工作树执行 `bash lk1st/build.sh`，输出在 lk1st-dist/。不要提交设备备份、固件或设备标识。
