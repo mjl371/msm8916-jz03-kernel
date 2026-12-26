@@ -1,0 +1,34 @@
+// SPDX-License-Identifier: GPL-2.0-only
+// Appended to msm8916-jz03-v20.dts only for Linux 7.4 builds.
+// Reuse the fixed reservations seen in the known bootable Debian boot FDT.
+// The old board firmware had an enabled MSS node in the boot image, but its
+// runtime FDT had MSS disabled by the boot chain. Test bootloader policy too.
+&mpss {
+    status = "okay";
+    firmware-name = "mba.mbn", "modem.mdt";
+};
+&mpss_mem {
+    reg = <0x0 0x86800000 0x0 0x05500000>;
+    status = "okay";
+};
+&wcnss {
+    firmware-name = "wcnss.mdt";
+};
+&wcnss_mem {
+    /delete-property/ size;
+    /delete-property/ alignment;
+    /delete-property/ alloc-ranges;
+    reg = <0x0 0x8df00000 0x0 0x00600000>;
+};
+&venus_mem {
+    /delete-property/ size;
+    /delete-property/ alignment;
+    /delete-property/ alloc-ranges;
+    reg = <0x0 0x8e500000 0x0 0x00500000>;
+};
+&mba_mem {
+    /delete-property/ size;
+    /delete-property/ alignment;
+    /delete-property/ alloc-ranges;
+    reg = <0x0 0x8ea00000 0x0 0x00100000>;
+};

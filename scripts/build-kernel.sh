@@ -1,18 +1,40 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-2.0-only
+# Build a pinned JZ03 kernel: KVER selects 6.18.71 LTS or 7.4 mainline,
+# VARIANT selects 4g or nomodem. Both dimensions can be built in one Actions run.
 set -euo pipefail
 BASE=$(cd "$(dirname "$0")/.." && pwd)
-KVER=6.18.71
-EXPECTED=68322516d3972657bbf338e17fd1dcad276aa2ad
+if [[ ${1:-} == --list-kernels ]]; then
+  printf '%s\n' 6.18.71 7.4
+  exit 0
+fi
+KVER=${KVER:-6.18.71}
 VARIANT=${VARIANT:-4g}
 BUILD_NUMBER=${BUILD_NUMBER:-${GITHUB_RUN_NUMBER:-0}}
 case "$VARIANT" in 4g|nomodem) ;; *) echo "Expected 4g or nomodem" >&2; exit 2 ;; esac
 [[ $BUILD_NUMBER =~ ^[0-9]+$ ]] || { echo "Invalid build number" >&2; exit 2; }
+
+case "$KVER" in
+  6.18.71)
+    KREPO=https://github.com/gregkh/linux.git
+    EXPECTED=68322516d3972657bbf338e17fd1dcad276aa2ad
+    KVER_OVERLAY=""
+    RENAME_CARVEOUTS=0
+    ;;
+  7.4)
+    KREPO=https://github.com/torvalds/linux.git
+    EXPECTED=87b69755cfd30f028f8f8822a7f1ea88036f7d88
+    KVER_OVERLAY="$BASE/dts/jz03-7.4.dtsi"
+    RENAME_CARVEOUTS=1
+    ;;
+  *) echo "Unsupported KVER=$KVER (expected: $(bash "$0" --list-kernels | tr '\n' ' '))" >&2; exit 2 ;;
+esac
+
 suffix="-jz03-$VARIANT-b$BUILD_NUMBER"
 # An explicitly empty LOCALVERSION suppresses the SCM suffix with AUTO off.
 export LOCALVERSION=""
-WORK=${WORK_DIR:-"$BASE/.build"}/$VARIANT
-DIST=${DIST_DIR:-"$BASE/dist"}
+WORK=${WORK_DIR:-"$BASE/.build"}/$KVER/$VARIANT
+DIST=${DIST_DIR:-"$BASE/dist/$KVER-$VARIANT"}
 SRC="$WORK/linux-$KVER"
 OBJ="$WORK/obj"
 STAGE="$WORK/stage-b$BUILD_NUMBER"
@@ -24,19 +46,28 @@ if [[ -n $(find "$DIST" -mindepth 1 -print -quit) ]]; then
   exit 1
 fi
 if [[ ! -d "$SRC/.git" ]]; then
-  git clone --depth=1 --single-branch --branch "v$KVER" https://github.com/gregkh/linux.git "$SRC"
+  git clone --depth=1 --single-branch --branch "v$KVER" "$KREPO" "$SRC"
 fi
 test "$(git -C "$SRC" rev-parse HEAD)" = "$EXPECTED"
 export KBUILD_BUILD_TIMESTAMP="$(git -C "$SRC" show -s --format=%cI HEAD)"
 # Verify the upstream delay before building: equivalent to OpenXPlay 5.15 fix 5d44ab9e2042.
 grep -F 'usleep_range(1000, 10000);' "$SRC/drivers/bluetooth/btqcomsmd.c"
+soc="$SRC/arch/arm64/boot/dts/qcom/msm8916.dtsi"
+if [[ $RENAME_CARVEOUTS == 1 ]]; then
+  # Only this board DTB is built. Name the fixed carveouts like the original
+  # boot DTB so old bootloaders which match node paths see the expected names.
+  sed -i 's/wcnss_mem: wcnss {/wcnss_mem: wcnss@8df00000 {/; s/venus_mem: venus {/venus_mem: venus@8e500000 {/; s/mba_mem: mba {/mba_mem: mba@8ea00000 {/' "$soc"
+  grep -F 'mba_mem: mba@8ea00000 {' "$soc"
+fi
 # LK1ST drops remoteproc@* nodes with an mpss child and their reservations.
 # Preserve the mpss label, driver binding and address. Only build the JZ03 DTB.
-soc="$SRC/arch/arm64/boot/dts/qcom/msm8916.dtsi"
 sed -i 's/mpss: remoteproc@4080000 {/mpss: modem@4080000 {/' "$soc"
 grep -F 'mpss: modem@4080000 {' "$soc"
 board="$SRC/arch/arm64/boot/dts/qcom/msm8916-jz03-v20.dts"
 cp "$BASE/dts/msm8916-jz03-v20.dts" "$board"
+if [[ -n $KVER_OVERLAY ]]; then
+  cat "$KVER_OVERLAY" >> "$board"
+fi
 if [[ $VARIANT == nomodem ]]; then
   cat "$BASE/dts/jz03-nomodem.dtsi" >> "$board"
 fi
@@ -81,7 +112,8 @@ dtc -I dtb -O dts "$DIST/msm8916-jz03-v20.dtb" > "$DIST/msm8916-jz03-v20.compile
 tar -C "$STAGE" -czf "$DIST/linux-modules-$release.tar.gz" "lib/modules/$release"
 printf '%s\n' "$release" > "$DIST/kernel-release.txt"
 {
-  echo "source=https://github.com/gregkh/linux/tree/$EXPECTED"
+  echo "kernel_version=$KVER"
+  echo "source=${KREPO%.git}/tree/$EXPECTED"
   echo "build_config_source=https://github.com/msm8916-mainline/linux/blob/ea3a5c52f8f62f6464b6cdc06b700f0704f1c04a/arch/arm64/configs/msm8916_defconfig"
   echo "builder_commit=$(git -C "$BASE" rev-parse HEAD)"
   echo "kernelrelease=$release"
@@ -94,8 +126,8 @@ printf '%s\n' "$release" > "$DIST/kernel-release.txt"
 } > "$DIST/build-info.txt"
 cp "$BASE/BUILD.md" "$DIST/"
 cp "$BASE/scripts/repack-boot.py" "$DIST/"
-cp "$BASE/scripts/check-cellular.sh" "$DIST/"
 cp "$BASE/scripts/check-device.sh" "$DIST/"
+cp "$BASE/scripts/check-cellular.sh" "$DIST/"
 mkdir -p "$DIST/source-overlays"
 cp -r "$BASE/configs" "$BASE/dts" "$BASE/scripts" "$DIST/source-overlays/"
 cp "$SRC/COPYING" "$DIST/source-overlays/LINUX-COPYING"

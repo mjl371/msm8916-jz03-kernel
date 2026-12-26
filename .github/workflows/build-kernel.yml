@@ -1,4 +1,4 @@
-name: Build JZ03 Linux 6.18 LTS
+name: Build JZ03 Linux 6.18 LTS and 7.4 mainline
 on:
   workflow_dispatch:
   push:
@@ -16,12 +16,14 @@ concurrency:
   cancel-in-progress: true
 jobs:
   build:
-    name: ARM64 JZ03 ${{ matrix.variant }}
+    name: ARM64 JZ03 ${{ matrix.kernel }} ${{ matrix.variant }}
     strategy:
       fail-fast: false
       matrix:
+        kernel: ['6.18.71', '7.4']
         variant: [4g, nomodem]
     env:
+      KVER: ${{ matrix.kernel }}
       VARIANT: ${{ matrix.variant }}
       BUILD_NUMBER: ${{ github.run_number }}
     runs-on: ubuntu-24.04
@@ -48,6 +50,7 @@ jobs:
           sh -n scripts/setup-debian.sh
           bash -n scripts/verify-board.sh
           PYTHONPYCACHEPREFIX="$RUNNER_TEMP/pycache" python3 -m py_compile scripts/repack-boot.py
+          bash scripts/build-kernel.sh --list-kernels
       - name: Build pinned Linux and verify options
         run: |
           mkdir -p dist
@@ -70,7 +73,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: jz03-build-diagnostics-${{ matrix.variant }}-b${{ github.run_number }}
+          name: jz03-${{ matrix.kernel }}-build-diagnostics-${{ matrix.variant }}-b${{ github.run_number }}
           path: |
             build.log
             dist/kernel.config
