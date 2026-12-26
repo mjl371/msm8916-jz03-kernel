@@ -186,7 +186,7 @@ cat > "$R/etc/systemd/system/ssh.service.d/jz03-hostkeys.conf" <<'EOF'
 Requires=jz03-ssh-hostkeys.service
 After=jz03-ssh-hostkeys.service
 EOF
-systemctl --root="$R" enable jz03-stock-firmware.service jz03-usb-network.service NetworkManager.service \
+chroot "$R" /usr/bin/systemctl --root=/ enable jz03-stock-firmware.service jz03-usb-network.service NetworkManager.service \
   ModemManager.service bluetooth.service ssh.service rmtfs.service
 # No modem autoconnect profile, no Wi-Fi credentials, no default passwords.
 touch "$R/etc/wbd-autostart.off"
