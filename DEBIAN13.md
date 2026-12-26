@@ -4,7 +4,9 @@
 
 ## 实测 GPT
 
-新 LK1ST 已确认可用。现有 eMMC 3909091328 bytes：boot 64 MiB，rootfs（mmcblk0p14，GPT 名 rootfs）3537878528 bytes（约 3373.98 MiB）。默认只制作 768 MiB初始 ext4 镜像，首次启动使用在线 resize2fs 扩展至现有 rootfs 分区。服务确认 GPT 名、文件系统 UUID、实际挂载的根设备及容量后才执行；不修改 GPT，也不覆盖 aboot/modemst/fsg/fsc。没有独立 modem FAT 分区，请保留旧系统固件并私下补入。
+新 LK1ST 已确认可用。现有 eMMC 3909091328 bytes：boot 64 MiB，rootfs（mmcblk0p14，GPT 名 rootfs）3537878528 bytes（约 3373.98 MiB）。默认只制作 768 MiB初始 ext4 镜像，首次启动使用在线 resize2fs 扩展至现有 rootfs 分区。服务确认 GPT 名、文件系统 UUID、实际挂载的根设备及容量后才执行；不修改 GPT，也不覆盖 aboot/modemst/fsg/fsc。没有独立 modem FAT 分区，请保留旧系统固件并私下补入。B10 实机已通过 SSH 补入同机 WCNSS/MBA/modem 固件后验证 Wi-Fi、HCI 和 QMI modem 枚举；实体 SIM 注册仍待测试。首次扩容比较使用 findmnt raw 输出，避免 MAJ:MIN 尾随空格造成误判。无 MBA/modem 固件时跳过 rmtfs，避免反复超时重启。
+
+已修复一次实机 GPT 备份表不同步：该机 eMMC 为 3,909,091,328 字节（逻辑扇区 512 字节）；主、备 GPT 各自 header/entry CRC 正确，但主 header 的 alternate LBA 为 7,569,407，实际磁盘末 LBA 为 7,634,943，备 GPT 的 rootfs 结束位置比正在使用的主表大 32 MiB。先在本机备份主 GPT、实际盘尾及旧盘尾并核对现运行内核读出的各分区边界、UUID，然后仅以主表重建备分区项（四个扇区）、修正备/主 header 及 CRC，last usable 统一为实际盘尾减 33。未修改 PMBR、分区数据，14 个分区边界及 UUID 保持不变；CRC 和读回校验均通过。这是该机单次修复记录，CI/rootfs 不执行任何 GPT 写入，不发布该机 GUID 或 GPT 二进制，不可直接照搬至其他磁盘。
 
 ## 产物
 
@@ -20,12 +22,31 @@
 
 ## 内置配置
 
-- Debian 13 trixie，systemd、NetworkManager、BlueZ、ModemManager、rmtfs、QRTR、QMI 工具、OpenSSH、Wi-Fi/USB/视频/按键诊断工具；不安装 Debian 通用内核以免错用。
+- Debian 13 trixie，systemd、NetworkManager、BlueZ、wireless-regdb（官方无线电规则数据库）、ModemManager、rmtfs、QRTR、QMI 工具、OpenSSH、Wi-Fi/USB/视频/按键诊断工具；不安装 Debian 通用内核以免错用。
 - 已启用内核 NF_TABLES、NF_TABLES_INET（含 IPv4/IPv6）。b8 实机日志证实缺少 inet 支持导致防火墙启动失败并连带 SSH/ADB 不启动；仍保留失败时拒绝开启调试访问安全策略，不绕过防火墙。
+- B10 实机确认 NetworkManager 的 shared Wi-Fi/USB 创建 `nm-shared` nftables 转发规则时，`reject` 表达式因内核 CONFIG_NFT_REJECT 未启用而返回 ENOENT。此次补齐 NFT_REJECT core 与 IPv4/IPv6/inet 模块及 NF_REJECT_IPV4/6，同时编入 NetworkManager 会探测的 FTP/IRC/SIP/TFTP/PPTP/H.323 conntrack/NAT helpers（按需模块，不配置自动 helper 绑定；普通 NAT 不依赖这些协议 helper）。CI 在 olddefconfig 后严格核对 config，并核实实际安装的 .ko 文件；不会绕过防火墙。
+- B14 实机发现 Debian 默认规则库由 `benh@debian.org` 签名，上游内核仅信任随源码提供的证书。镜像构建时使用 `update-alternatives --set regulatory.db /lib/firmware/regulatory.db-upstream` 同步选择数据库及配套签名；内核显式要求签名并启用上游证书。CI 使用该内核固定源码导出的 `regdb-trusted-certs.pem` 验证实际 PKCS#7 签名，证书不匹配直接构建失败，不关闭签名校验。
 - dpkg 精简 firmware-qcom-soc，保留 APQ8016/MSM8916、Venus 1.8 和 Adreno 3xx 相关文件、版权文档，不装无关的新型号 SoC 固件；不把 APQ8016 的 modem 固件当作 JZ03 原厂对应固件。若需要其他固件可移除 `/etc/dpkg/dpkg.cfg.d/90-jz03-firmware` 后重装该包。
 - APT 采用 deb822 格式，阿里云三组：trixie、trixie-updates、trixie-security；main contrib non-free non-free-firmware，Debian archive keyring 保持签名校验。海外 CI 构建期间使用 Debian 官方源，最终镜像使用阿里云 HTTPS 源。
 - 首次启动 USB RNDIS + DHCP（192.168.77.1/24）。优先支持实体 SIM，保留 GPIO6/7/8、GPIO21、GPIO121 和最新 4G DT 配置。仅通过 /dev/disk/by-partlabel/modem 只读挂载现有原厂 FAT 分区，导入明确白名单的 mba/modem/wcnss 固件到新 rootfs，未包含设备专有固件或 NV。rmtfs 采用已有的只读模式；若固件缺失、分区不匹配或 Wi-Fi NV 缺少，按现有原机固件恢复。未保证蜂窝、Wi-Fi 或蓝牙已正常工作；不自动连接蜂窝/扫描基站或切卡。
 - 调试版使用同一个 gadget 提供 RNDIS + USB FunctionFS ADB root shell；ADB 不需要额外授权，仅用于可信的物理 USB 连接，默认不启用 TCP ADB。若 ADB 无法启动，尝试回退至 RNDIS。SSH 密码登录限制于 USB 管理地址 192.168.77.1 与 192.168.77.0/24；其他网络仅公钥。公开产物的 root 密码锁定，必须在下载后用本地工具设置密码，也可以首次通过 USB ADB 设置。每台设备首次启动重新生成 SSH host keys 和 machine-id。不要在生产或不可信 USB 主机上使用调试版。
+
+## shared 网络规则验证（新内核实机）
+ 
+升级新 boot 和同版模块后，用 check-only 事务验证 IPv4、IPv6 及 inet 的 reject 表达式；不写入实际防火墙规则。三次均须成功，再测试 NetworkManager 的 shared Wi-Fi/USB DHCP、转发及 NAT：
+
+```bash
+for family in ip ip6 inet; do
+  sudo nft -c -f - <<EOF
+add table $family jz03_reject_test
+add chain $family jz03_reject_test forward { type filter hook forward priority filter; policy accept; }
+add rule $family jz03_reject_test forward reject
+delete table $family jz03_reject_test
+EOF
+done
+```
+
+如失败，保留 `uname -r`、`zcat /proc/config.gz | grep -E 'CONFIG_(NFT_REJECT|NF_REJECT)' `、`modprobe -n -v nft_reject_ipv4` 和 `journalctl -u NetworkManager` 输出。不要禁用 firewall 作为修复。
 
 ## 准备与安装（必须先备份）
 

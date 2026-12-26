@@ -13,8 +13,8 @@ UUID=${values[1]}
 INITIAL=${values[2]}
 [[ $LABEL =~ ^[A-Za-z0-9_.-]{1,36}$ && $UUID =~ ^[a-f0-9-]{36}$ && $INITIAL =~ ^[0-9]+$ ]] ||
     die "invalid root partition identity"
-[[ $(findmnt -n -o FSTYPE --target /) == ext4 ]] || die "/ is not ext4"
-OPTIONS=$(findmnt -n -o OPTIONS --target /)
+[[ $(findmnt -n -r -o FSTYPE --target /) == ext4 ]] || die "/ is not ext4"
+OPTIONS=$(findmnt -n -r -o OPTIONS --target /)
 [[ ,$OPTIONS, == *,rw,* ]] || die "/ is not mounted read-write"
 for ((i=0; i<20; i++)); do
     [[ -b /dev/disk/by-partlabel/$LABEL ]] && break
@@ -24,7 +24,7 @@ done
 DEV=$(realpath -e "/dev/disk/by-partlabel/$LABEL")
 [[ $(lsblk -dnro TYPE "$DEV") == part ]] || die "target is not a partition"
 [[ $(lsblk -dnro PARTLABEL "$DEV") == "$LABEL" ]] || die "GPT label mismatch"
-[[ $(lsblk -dnro MAJ:MIN "$DEV") == "$(findmnt -n -o MAJ:MIN --target /)" ]] ||
+[[ $(lsblk -dnro MAJ:MIN "$DEV") == "$(findmnt -n -r -o MAJ:MIN --target /)" ]] ||
     die "matching label is not the mounted root device"
 [[ $(blkid -p -s UUID -o value "$DEV") == "$UUID" ]] || die "filesystem UUID mismatch"
 CAPACITY=$(blockdev --getsize64 "$DEV")

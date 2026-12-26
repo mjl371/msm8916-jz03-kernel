@@ -52,7 +52,7 @@ jobs:
       - name: Install cross toolchain
         run: |
           sudo apt-get update
-          sudo apt-get install -y gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu bc bison flex libssl-dev libelf-dev build-essential git rsync kmod cpio device-tree-compiler xz-utils zstd
+          sudo apt-get install -y gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu bc bison flex libssl-dev openssl libelf-dev build-essential git rsync kmod cpio device-tree-compiler xz-utils zstd
       - name: Validate scripts
         run: |
           for f in scripts/build-kernel.sh scripts/build-debian13.sh scripts/configure-debian13.sh scripts/inject-ssh-key.sh scripts/set-root-password.sh scripts/inject-firmware.sh scripts/build-boot-probe.sh scripts/grow-rootfs.sh scripts/test-ext4-sparse.sh scripts/build-boot-rescue.sh; do bash -n "$f"; done
@@ -97,7 +97,7 @@ jobs:
           docker run --rm --privileged \
             -e ROOTFS_MIB -e ROOTFS_PARTLABEL -e BOOT_PARTITION_MIB -e SSH_PUBLIC_KEY \
             -v "$PWD:/work" -w /work debian:trixie \
-            bash -ec 'apt-get update && apt-get install --no-install-recommends -y debootstrap debian-archive-keyring ca-certificates e2fsprogs zstd python3 openssh-client util-linux android-sdk-libsparse-utils busybox-static cpio && bash scripts/test-ext4-sparse.sh && bash scripts/build-debian13.sh /work/dist-kernel /work/dist-debian13'
+            bash -ec 'apt-get update && apt-get install --no-install-recommends -y debootstrap debian-archive-keyring ca-certificates e2fsprogs zstd python3 openssh-client util-linux android-sdk-libsparse-utils busybox-static cpio openssl && bash scripts/test-ext4-sparse.sh && bash scripts/build-debian13.sh /work/dist-kernel /work/dist-debian13'
       - name: Verify delivered file digests
         run: cd dist-debian13 && sha256sum -c SHA256SUMS
       - name: Split Fastboot and optional raw image downloads

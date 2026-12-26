@@ -16,8 +16,22 @@ mkdir -p "$OUT"
 (cd "$KERNEL"; sha256sum -c SHA256SUMS)
 REL=$(cat "$KERNEL/kernel-release.txt")
 [[ $REL =~ ^[0-9]+\.[0-9]+\.[0-9]+-jz03-4g-b[0-9]+$ ]] || { echo "Expected current JZ03 4G kernel"; exit 2; }
-for opt in BLK_DEV_INITRD RD_GZIP MMC MMC_BLOCK MMC_SDHCI MMC_SDHCI_PLTFM MMC_SDHCI_MSM EXT4_FS EFI_PARTITION DEVTMPFS DEVTMPFS_MOUNT USB_GADGET NF_TABLES NF_TABLES_INET NF_TABLES_IPV4 NF_TABLES_IPV6 NETFILTER_NETLINK PINCTRL_MSM8916 REGULATOR_QCOM_SMD_RPM QCOM_CLK_SMD_RPM QCOM_SMD_RPM; do
+for opt in BLK_DEV_INITRD RD_GZIP MMC MMC_BLOCK MMC_SDHCI MMC_SDHCI_PLTFM MMC_SDHCI_MSM EXT4_FS EFI_PARTITION DEVTMPFS DEVTMPFS_MOUNT USB_GADGET NETFILTER_ADVANCED NF_TABLES NF_TABLES_INET NF_TABLES_IPV4 NF_TABLES_IPV6 NETFILTER_NETLINK NF_NAT_MASQUERADE PINCTRL_MSM8916 REGULATOR_QCOM_SMD_RPM QCOM_CLK_SMD_RPM QCOM_SMD_RPM; do
   grep -qx "CONFIG_$opt=y" "$KERNEL/kernel.config"
+done
+# Require the upstream regulatory signature policy and the matching public keys.
+grep -qx 'CONFIG_CFG80211=m' "$KERNEL/kernel.config"
+grep -qx 'CONFIG_CFG80211_REQUIRE_SIGNED_REGDB=y' "$KERNEL/kernel.config"
+grep -qx 'CONFIG_CFG80211_USE_KERNEL_REGDB_KEYS=y' "$KERNEL/kernel.config"
+# Hidden string Kconfig may be omitted entirely; reject any nonempty extra key directory.
+if grep -qE '^CONFIG_CFG80211_EXTRA_REGDB_KEYDIR="[^"]' "$KERNEL/kernel.config"; then
+  echo "Unexpected extra regulatory trust anchors" >&2
+  exit 1
+fi
+test -s "$KERNEL/regdb-trusted-certs.pem"
+# Reject incompatible kernel artifacts before creating a Debian image.
+for opt in NF_CONNTRACK NF_NAT NFT_CT NFT_NAT NFT_MASQ NFT_REJECT NFT_REJECT_IPV4 NFT_REJECT_IPV6 NFT_REJECT_INET NF_REJECT_IPV4 NF_REJECT_IPV6 NF_CONNTRACK_FTP NF_CONNTRACK_IRC NF_CONNTRACK_SIP NF_CONNTRACK_TFTP NF_CONNTRACK_PPTP NF_CONNTRACK_H323 NF_NAT_FTP NF_NAT_IRC NF_NAT_SIP NF_NAT_TFTP NF_NAT_PPTP NF_NAT_H323; do
+  grep -qx "CONFIG_$opt=m" "$KERNEL/kernel.config" || { echo "Missing required shared-network CONFIG_$opt=m" >&2; exit 2; }
 done
 ROOT=$(mktemp -d /tmp/jz03-rootfs.XXXXXXXX)
 chmod 0755 "$ROOT" # Target root directory must be traversable by _apt and non-root users.
@@ -64,12 +78,33 @@ chroot "$ROOT" apt-get update
 chroot "$ROOT" env DEBIAN_FRONTEND=noninteractive apt-get install --no-install-recommends -y \
   systemd-sysv udev dbus kmod initramfs-tools e2fsprogs dosfstools ca-certificates \
   openssh-server iproute2 iputils-ping network-manager dnsmasq-base nftables \
-  bluez iw wpasupplicant rfkill modemmanager libqmi-utils qrtr-tools rmtfs adbd \
+  bluez iw wireless-regdb wpasupplicant rfkill modemmanager libqmi-utils qrtr-tools rmtfs adbd \
   firmware-qcom-soc usbutils evtest v4l-utils curl sudo
 chroot "$ROOT" apt-get clean
 test -s "$ROOT/usr/lib/firmware/qcom/apq8016/wcnss.mbn"
 test -s "$ROOT/usr/lib/firmware/qcom/venus-1.8/venus.mbn"
 test -s "$ROOT/usr/share/doc/firmware-qcom-soc/copyright"
+# Debian defaults to its own signing key, which mainline cfg80211 does not trust.
+# Select the upstream db and its paired signature atomically (slave alternative).
+# Manual mode persists across package upgrades; resolve absolute links in chroot.
+chroot "$ROOT" /usr/bin/update-alternatives --set regulatory.db /lib/firmware/regulatory.db-upstream
+for db in regulatory.db regulatory.db.p7s; do
+  target=$(chroot "$ROOT" /usr/bin/readlink -f "/lib/firmware/$db")
+  if [[ $target != "/usr/lib/firmware/$db-upstream" ]] || ! chroot "$ROOT" /usr/bin/test -s "$target"; then
+    echo "Missing or unexpected wireless-regdb target in rootfs: $db ($target)" >&2
+    exit 1
+  fi
+  printf '%s -> %s\n' "$db" "$target"
+done
+# Authenticate the actual db against the exact pinned kernel's shipped public
+# certificates; never trust a certificate merely because it is in the PKCS#7.
+# A future Debian package/key rotation must fail CI rather than disable checking.
+openssl cms -verify -binary -inform DER \
+  -in "$ROOT/usr/lib/firmware/regulatory.db.p7s-upstream" \
+  -content "$ROOT/usr/lib/firmware/regulatory.db-upstream" \
+  -nointern -certfile "$KERNEL/regdb-trusted-certs.pem" \
+  -CAfile "$KERNEL/regdb-trusted-certs.pem" -no-CApath -no-CAstore -purpose any \
+  -out /dev/null
 du -sh "$ROOT/usr/lib/firmware/qcom"
 # Final installed system uses the user's requested mirror. CI uses the signed
 # official archives above to avoid international runner-to-China failures.
@@ -133,7 +168,7 @@ python3 "$BASE/scripts/make-debian-boot.py" "$KERNEL/Image.gz-dtb" "$OUT/probe-i
 bash "$BASE/scripts/build-boot-rescue.sh" "$OUT/rescue-initrd.img" "$UUID" "$LABEL"
 python3 "$BASE/scripts/make-debian-boot.py" "$KERNEL/Image.gz-dtb" "$OUT/rescue-initrd.img" "$UUID" "$OUT/boot-usb-rescue.img" --probe --boot-mib "$BOOT_MIB"
 chroot "$ROOT" dpkg-query -W -f='${Package}\t${Version}\n' > "$OUT/packages.tsv"
-cp "$KERNEL"/{kernel-release.txt,build-info.txt,kernel.config,msm8916-jz03.dtb,Image.gz-dtb} "$OUT/"
+cp "$KERNEL"/{kernel-release.txt,build-info.txt,kernel.config,regdb-trusted-certs.pem,msm8916-jz03.dtb,Image.gz-dtb} "$OUT/"
 cp "$BASE/DEBIAN13.md" "$OUT/"
 cp "$BASE/scripts/inject-ssh-key.sh" "$BASE/scripts/set-root-password.sh" "$BASE/scripts/make-debian-boot.py" "$BASE/scripts/inject-firmware.sh" "$BASE/scripts/ext4-to-sparse.py" "$OUT/"
 printf 'rootfs_uuid=%s\nrootfs_bytes=%s\nrootfs_partition_label=%s\nboot_partition_max_bytes=%s\nkernel=%s\n' "$UUID" "$((SIZE*1024*1024))" "$LABEL" "$((BOOT_MIB*1024*1024))" "$REL" > "$OUT/image-info.txt"

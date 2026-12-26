@@ -63,6 +63,8 @@ cat > "$R/etc/systemd/system/rmtfs.service.d/jz03.conf" <<'EOF'
 Wants=jz03-stock-firmware.service
 After=jz03-stock-firmware.service
 ConditionPathExists=/proc/device-tree/soc@0/modem@4080000
+ConditionPathExists=/usr/lib/firmware/mba.mbn
+ConditionPathExists=/usr/lib/firmware/modem.mdt
 [Service]
 ExecStart=
 ExecStart=/usr/bin/rmtfs -r -P -s
@@ -330,5 +332,24 @@ remote_conf=$(chroot "$R" /usr/sbin/sshd -T -C user=root,host=jz03,addr=10.0.0.2
 grep -qx 'passwordauthentication yes' <<< "$local_conf"
 grep -qx 'permitrootlogin yes' <<< "$local_conf"
 grep -qx 'passwordauthentication no' <<< "$remote_conf"
+# Consistent Bash colors for SSH/ADB terminals and future local users.
+# Keep scripted/non-interactive sessions and NO_COLOR terminals clean.
+cat > "$R/etc/jz03-bash-colors" <<'EOF'
+if [[ $- == *i* && -t 1 && -n ${TERM:-} && ${TERM:-} != dumb && -z ${NO_COLOR:-} ]]; then
+  PS1='\[\e[01;32m\]\u@\h\[\e[00m\]:\[\e[01;34m\]\w\[\e[00m\]\$ '
+  if command -v dircolors >/dev/null 2>&1; then
+    eval "$(dircolors -b)"
+  fi
+  alias ls='ls --color=auto'
+  alias grep='grep --color=auto'
+fi
+EOF
+for rc in "$R/root/.bashrc" "$R/etc/skel/.bashrc"; do
+  if ! grep -Fqx '. /etc/jz03-bash-colors' "$rc" 2>/dev/null; then
+    printf '\n# JZ03 interactive prompt colors\n. /etc/jz03-bash-colors\n' >> "$rc"
+  fi
+  bash -n "$rc"
+done
+bash -n "$R/etc/jz03-bash-colors"
 # No modem autoconnect profile or Wi-Fi credentials.
 touch "$R/etc/wbd-autostart.off"
