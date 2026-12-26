@@ -1,4 +1,5 @@
 name: Build JZ03 LK1ST aboot
+on:
   workflow_dispatch:
   push:
     branches: [main]
