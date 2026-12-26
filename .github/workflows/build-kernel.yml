@@ -26,6 +26,7 @@ jobs:
       KVER: ${{ matrix.kernel }}
       VARIANT: ${{ matrix.variant }}
       BUILD_NUMBER: ${{ github.run_number }}
+      DIST_DIR: ${{ github.workspace }}/dist
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
