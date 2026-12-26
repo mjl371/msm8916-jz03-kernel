@@ -14,7 +14,7 @@ dir=/etc/systemd/system
 mkdir -p "$dir/mobian-usb-gadget.service.d" "$dir/rmtfs.service.d" /etc/NetworkManager/conf.d
 cat > "$dir/mobian-usb-gadget.service.d/618-modules.conf" <<'UNIT'
 [Service]
-ExecStartPre=/bin/sh -ec 'if [ -d /proc/device-tree/soc@0/modem@4080000 ]; then modprobe libcomposite; modprobe usb_f_fs; modprobe usb_f_rndis; fi'
+ExecStartPre=/bin/sh -ec 'if [ -d /proc/device-tree/usb-id ]; then modprobe libcomposite; modprobe usb_f_fs; modprobe usb_f_rndis; fi'
 UNIT
 cat > /etc/NetworkManager/conf.d/95-jz03-usb0.conf <<'CONF'
 [device-jz03-usb0]
@@ -33,4 +33,4 @@ systemctl daemon-reload
 systemctl enable rmtfs mobian-usb-gadget
 if systemctl cat zramswap.service >/dev/null 2>&1; then systemctl disable zramswap; fi
 touch /etc/wbd-autostart.off
-echo "Next boot: USB network + ADB, read-only rmtfs, zramswap disabled."
+echo "Next boot: USB network + ADB, read-only rmtfs only with MSS, zramswap disabled."

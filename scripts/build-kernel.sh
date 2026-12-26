@@ -4,14 +4,25 @@ set -euo pipefail
 BASE=$(cd "$(dirname "$0")/.." && pwd)
 KVER=6.18.71
 EXPECTED=68322516d3972657bbf338e17fd1dcad276aa2ad
-WORK=${WORK_DIR:-"$BASE/.build"}
+VARIANT=${VARIANT:-4g}
+BUILD_NUMBER=${BUILD_NUMBER:-${GITHUB_RUN_NUMBER:-0}}
+case "$VARIANT" in 4g|nomodem) ;; *) echo "Expected 4g or nomodem" >&2; exit 2 ;; esac
+[[ $BUILD_NUMBER =~ ^[0-9]+$ ]] || { echo "Invalid build number" >&2; exit 2; }
+suffix="-jz03-$VARIANT-b$BUILD_NUMBER"
+# An explicitly empty LOCALVERSION suppresses the SCM suffix with AUTO off.
+export LOCALVERSION=""
+WORK=${WORK_DIR:-"$BASE/.build"}/$VARIANT
 DIST=${DIST_DIR:-"$BASE/dist"}
 SRC="$WORK/linux-$KVER"
 OBJ="$WORK/obj"
-STAGE="$WORK/stage"
+STAGE="$WORK/stage-b$BUILD_NUMBER"
 export ARCH=arm64 CROSS_COMPILE=${CROSS_COMPILE:-aarch64-linux-gnu-}
 export KBUILD_BUILD_USER=jz03-builder KBUILD_BUILD_HOST=ci
 mkdir -p "$WORK" "$DIST"
+if [[ -n $(find "$DIST" -mindepth 1 -print -quit) ]]; then
+  echo "Use an empty DIST_DIR to avoid mixing releases: $DIST" >&2
+  exit 1
+fi
 if [[ ! -d "$SRC/.git" ]]; then
   git clone --depth=1 --single-branch --branch "v$KVER" https://github.com/gregkh/linux.git "$SRC"
 fi
@@ -24,13 +35,18 @@ grep -F 'usleep_range(1000, 10000);' "$SRC/drivers/bluetooth/btqcomsmd.c"
 soc="$SRC/arch/arm64/boot/dts/qcom/msm8916.dtsi"
 sed -i 's/mpss: remoteproc@4080000 {/mpss: modem@4080000 {/' "$soc"
 grep -F 'mpss: modem@4080000 {' "$soc"
-cp "$BASE/dts/msm8916-jz03-v20.dts" "$SRC/arch/arm64/boot/dts/qcom/"
+board="$SRC/arch/arm64/boot/dts/qcom/msm8916-jz03-v20.dts"
+cp "$BASE/dts/msm8916-jz03-v20.dts" "$board"
+if [[ $VARIANT == nomodem ]]; then
+  cat "$BASE/dts/jz03-nomodem.dtsi" >> "$board"
+fi
 grep -q 'msm8916-jz03-v20.dtb' "$SRC/arch/arm64/boot/dts/qcom/Makefile" ||
   printf '\ndtb-$(CONFIG_ARCH_QCOM) += msm8916-jz03-v20.dtb\n' >> "$SRC/arch/arm64/boot/dts/qcom/Makefile"
 mkdir -p "$OBJ" "$STAGE"
 cp "$BASE/configs/msm8916-base.config" "$OBJ/.config"
 cd "$SRC"
 scripts/kconfig/merge_config.sh -m -O "$OBJ" "$OBJ/.config" "$BASE/configs/jz03-extra.config"
+scripts/config --file "$OBJ/.config" --set-str LOCALVERSION "$suffix" --disable LOCALVERSION_AUTO
 make O="$OBJ" olddefconfig
 cp "$OBJ/.config" "$DIST/kernel.config"
 # Prevent silently green builds which have lost the key requested capabilities.
@@ -45,6 +61,9 @@ for x in EXTCON_USB_GPIO USB_CHIPIDEA_MSM PHY_QCOM_USB_HS LEDS_GPIO INPUT_UINPUT
 for x in BT BT_QCOMSMD BT_RFCOMM WCN36XX QCOM_WCNSS_PIL QCOM_WCNSS_CTRL QCOM_BAM_DMUX QCOM_Q6V5_MSS RPMSG_WWAN_CTRL USB_CONFIGFS VIDEO_QCOM_VENUS; do must "$x" m; done
 make O="$OBJ" -j"${JOBS:-$(nproc)}" Image Image.gz qcom/msm8916-jz03-v20.dtb modules
 release=$(make -s O="$OBJ" kernelrelease)
+expected=$KVER
+if [[ $expected == *.* && $expected != *.*.* ]]; then expected+=.0; fi
+[[ $release == "$expected$suffix" ]] || { echo "Unexpected kernel release: $release" >&2; exit 1; }
 make O="$OBJ" INSTALL_MOD_PATH="$STAGE" INSTALL_MOD_STRIP=1 modules_install
 rm -f "$STAGE/lib/modules/$release/build" "$STAGE/lib/modules/$release/source"
 depmod -b "$STAGE" "$release"
@@ -55,7 +74,7 @@ done
 cp "$OBJ/arch/arm64/boot/Image" "$DIST/Image"
 cp "$OBJ/arch/arm64/boot/Image.gz" "$DIST/Image.gz"
 cp "$OBJ/arch/arm64/boot/dts/qcom/msm8916-jz03-v20.dtb" "$DIST/"
-bash "$BASE/scripts/verify-board.sh" "$DIST/msm8916-jz03-v20.dtb"
+bash "$BASE/scripts/verify-board.sh" "$DIST/msm8916-jz03-v20.dtb" "$VARIANT"
 cp "$BASE/scripts/setup-debian.sh" "$DIST/"
 cat "$DIST/Image.gz" "$DIST/msm8916-jz03-v20.dtb" > "$DIST/Image.gz-dtb"
 dtc -I dtb -O dts "$DIST/msm8916-jz03-v20.dtb" > "$DIST/msm8916-jz03-v20.compiled.dts"
@@ -66,6 +85,10 @@ printf '%s\n' "$release" > "$DIST/kernel-release.txt"
   echo "build_config_source=https://github.com/msm8916-mainline/linux/blob/ea3a5c52f8f62f6464b6cdc06b700f0704f1c04a/arch/arm64/configs/msm8916_defconfig"
   echo "builder_commit=$(git -C "$BASE" rev-parse HEAD)"
   echo "kernelrelease=$release"
+  echo "variant=$VARIANT"
+  echo "build_number=$BUILD_NUMBER"
+  echo "run_attempt=${GITHUB_RUN_ATTEMPT:-1}"
+  echo "built_at_utc=$(date -u +%FT%TZ)"
   "${CROSS_COMPILE}gcc" --version
   echo "board_status=EXPERIMENTAL; compile-only, not boot tested"
 } > "$DIST/build-info.txt"

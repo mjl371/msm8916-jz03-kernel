@@ -1,0 +1,10 @@
+
+// SPDX-License-Identifier: GPL-2.0-only
+// Applied last. Remove MSS and its child memory references together.
+// Keep WCNSS, Venus and shared SMEM/RMTFS reservations intact.
+/delete-node/ &mpss;
+/delete-node/ &mpss_mem;
+/delete-node/ &mba_mem;
+&bam_dmux_dma {
+    status = "disabled";
+};
