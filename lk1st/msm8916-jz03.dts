@@ -11,7 +11,7 @@
     jz03 {
         model = "JZ03 4G Modem Stick";
         compatible = "xiaoxun,jz03";
-        lk2nd,dtb-files = "msm8916-jz03", "msm8916-jz03-v20";
+        lk2nd,dtb-files = "msm8916-jz03";
         gpio-keys {
             compatible = "gpio-keys";
             reset {
