@@ -23,6 +23,11 @@ grep -F 'usleep_range(1000, 10000);' "$SRC/drivers/bluetooth/btqcomsmd.c"
 # boot DTB so old bootloaders which match node paths see the expected names.
 sed -i 's/wcnss_mem: wcnss {/wcnss_mem: wcnss@8df00000 {/; s/venus_mem: venus {/venus_mem: venus@8e500000 {/; s/mba_mem: mba {/mba_mem: mba@8ea00000 {/' "$SRC/arch/arm64/boot/dts/qcom/msm8916.dtsi"
 grep -F 'mba_mem: mba@8ea00000 {' "$SRC/arch/arm64/boot/dts/qcom/msm8916.dtsi"
+# LK1ST drops remoteproc@* nodes with an mpss child and their reservations.
+# Preserve the mpss label, driver binding and address. Only build the JZ03 DTB.
+soc="$SRC/arch/arm64/boot/dts/qcom/msm8916.dtsi"
+sed -i 's/mpss: remoteproc@4080000 {/mpss: modem@4080000 {/' "$soc"
+grep -F 'mpss: modem@4080000 {' "$soc"
 cp "$BASE/dts/msm8916-jz03-v20.dts" "$SRC/arch/arm64/boot/dts/qcom/"
 grep -q 'msm8916-jz03-v20.dtb' "$SRC/arch/arm64/boot/dts/qcom/Makefile" ||
   printf '\ndtb-$(CONFIG_ARCH_QCOM) += msm8916-jz03-v20.dtb\n' >> "$SRC/arch/arm64/boot/dts/qcom/Makefile"
@@ -40,7 +45,7 @@ must() {
       return 1
     fi
 }
-for x in MODULES MODULE_UNLOAD ARCH_QCOM IKCONFIG_PROC DEVTMPFS DEVTMPFS_MOUNT MMC MMC_BLOCK MMC_SDHCI_MSM EXT4_FS EFI_PARTITION USB_GADGET USB_CHIPIDEA_UDC USB_CONFIGFS_RNDIS USB_CONFIGFS_ECM USB_CONFIGFS_NCM USB_CONFIGFS_MASS_STORAGE USB_CONFIGFS_F_FS USB_CONFIGFS_ACM QCOM_RMTFS_MEM QCOM_SMEM QRTR QRTR_SMD RPMSG_CHAR RPMSG_CTRL RPMSG_QCOM_SMD BT_BREDR BT_LE BT_RFCOMM_TTY; do must "$x" y; done
+for x in EXTCON_USB_GPIO USB_CHIPIDEA_MSM PHY_QCOM_USB_HS LEDS_GPIO INPUT_UINPUT BLK_DEV_INITRD RD_GZIP MODULES MODULE_UNLOAD ARCH_QCOM IKCONFIG_PROC DEVTMPFS DEVTMPFS_MOUNT MMC MMC_BLOCK MMC_SDHCI_MSM EXT4_FS EFI_PARTITION USB_GADGET USB_CHIPIDEA_UDC USB_CONFIGFS_RNDIS USB_CONFIGFS_ECM USB_CONFIGFS_NCM USB_CONFIGFS_MASS_STORAGE USB_CONFIGFS_F_FS USB_CONFIGFS_ACM QCOM_RMTFS_MEM QCOM_SMEM QRTR QRTR_SMD RPMSG_CHAR RPMSG_CTRL RPMSG_QCOM_SMD BT_BREDR BT_LE BT_RFCOMM_TTY; do must "$x" y; done
 for x in BT BT_QCOMSMD BT_RFCOMM WCN36XX QCOM_WCNSS_PIL QCOM_WCNSS_CTRL QCOM_BAM_DMUX QCOM_Q6V5_MSS RPMSG_WWAN_CTRL USB_CONFIGFS VIDEO_QCOM_VENUS; do must "$x" m; done
 make O="$OBJ" -j"${JOBS:-$(nproc)}" Image Image.gz qcom/msm8916-jz03-v20.dtb modules
 release=$(make -s O="$OBJ" kernelrelease)
@@ -48,12 +53,14 @@ make O="$OBJ" INSTALL_MOD_PATH="$STAGE" INSTALL_MOD_STRIP=1 modules_install
 rm -f "$STAGE/lib/modules/$release/build" "$STAGE/lib/modules/$release/source"
 depmod -b "$STAGE" "$release"
 # Driver output check: no promise of working hardware until the actual device is tested.
-for mod in btqcomsmd rfcomm wcn36xx usb_f_mass_storage usb_f_rndis qcom_q6v5_mss qcom_bam_dmux rpmsg_wwan_ctrl; do
+for mod in usb_f_fs libcomposite btqcomsmd rfcomm wcn36xx usb_f_mass_storage usb_f_rndis qcom_q6v5_mss qcom_bam_dmux rpmsg_wwan_ctrl; do
   find "$STAGE/lib/modules/$release" -name "$mod.ko*" | grep -q .
 done
 cp "$OBJ/arch/arm64/boot/Image" "$DIST/Image"
 cp "$OBJ/arch/arm64/boot/Image.gz" "$DIST/Image.gz"
 cp "$OBJ/arch/arm64/boot/dts/qcom/msm8916-jz03-v20.dtb" "$DIST/"
+bash "$BASE/scripts/verify-board.sh" "$DIST/msm8916-jz03-v20.dtb"
+cp "$BASE/scripts/setup-debian.sh" "$DIST/"
 cat "$DIST/Image.gz" "$DIST/msm8916-jz03-v20.dtb" > "$DIST/Image.gz-dtb"
 dtc -I dtb -O dts "$DIST/msm8916-jz03-v20.dtb" > "$DIST/msm8916-jz03-v20.compiled.dts"
 tar -C "$STAGE" -czf "$DIST/linux-modules-$release.tar.gz" "lib/modules/$release"

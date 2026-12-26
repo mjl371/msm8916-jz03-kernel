@@ -3,7 +3,7 @@
 set -u
 echo '=== kernel ==='; uname -r
 echo '=== modem DT status (bootloader may disable MSS) ==='
-find /sys/firmware/devicetree/base -type d -name 'remoteproc@4080000' | while IFS= read -r p; do
+find /sys/firmware/devicetree/base -type d \( -name 'remoteproc@4080000' -o -name 'modem@4080000' \) | while IFS= read -r p; do
   printf '%s: ' "$p"; if [ -r "$p/status" ]; then tr -d '\000' < "$p/status"; else printf 'okay (no status property)'; fi; echo
 done
 if [ -r /boot/lk2nd_rproc_mode ]; then
@@ -18,7 +18,7 @@ echo '=== firmware names only ==='
 for f in /lib/firmware/mba.mbn /lib/firmware/modem.mdt /lib/firmware/wcnss.mdt; do if [ -r "$f" ]; then ls -l "$f"; else echo "MISSING $f"; fi; done
 echo '=== services ==='
 for s in qrtr-ns rmtfs ModemManager; do printf '%s: ' "$s"; systemctl is-active "$s" 2>/dev/null || true; done
-echo '=== SIM control levels (stock low defaults; physical polarity unverified) ==='
+echo '=== SIM control levels (GPIO21 low: empty slot observed, inserted card pending) ==='
 for f in /sys/class/leds/dualsim_switch_gpio/brightness /sys/class/leds/dualsim_hotdet_gpio/brightness; do if [ -r "$f" ]; then printf '%s=' "$f"; cat "$f"; fi; done
 echo '=== network/QMI ==='
 ip -brief link 2>/dev/null || true

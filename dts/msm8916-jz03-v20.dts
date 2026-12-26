@@ -5,7 +5,7 @@
 
 /* Experimental JZ03 V20 board profile.
  * Common hardware from upstream msm8916-ufi.dtsi; GPIOs confirmed in both stock Android QCDT FDTs.
- * Stock GPIO20/21 are exposed as low-default SIM controls, not automatically switched.
+ * Drive only SIM select GPIO21. Leave hot detect GPIO20 untouched.
  */
 / {
     model = "JZ03 V20 4G Modem Stick (experimental)";
@@ -36,33 +36,47 @@
 };
 
 &gpio_leds_default {
-    pins = "gpio6", "gpio7", "gpio20", "gpio21";
-    /delete-property/ bias-disable;
-    bias-pull-down;
+    pins = "gpio6", "gpio7";
 };
 
-&usb {
-    dr_mode = "peripheral";
-    /delete-property/ usb-role-switch;
-};
-
-// Match stock gpio-leds behavior, separate from actual LEDs. Physical SIM
-// selection polarity is NOT confirmed; both original defaults are off.
+// The PMIC USB detector stays low on this board. Both consumers need GPIO121.
 / {
+    jz03_usb_id: usb-id {
+        compatible = "linux,extcon-usb-gpio";
+        id-gpio = <&tlmm 121 GPIO_ACTIVE_HIGH>;
+        pinctrl-names = "default";
+        pinctrl-0 = <&jz03_usb_id_default>;
+    };
+
     leds {
+        // Low disconnected the soldered SIM. Leave GPIO20 (hot detect) alone.
         dualsim-switch {
             label = "dualsim_switch_gpio";
             gpios = <&tlmm 21 GPIO_ACTIVE_HIGH>;
             default-state = "off";
             retain-state-suspended;
         };
-        dualsim-hotdet {
-            label = "dualsim_hotdet_gpio";
-            gpios = <&tlmm 20 GPIO_ACTIVE_HIGH>;
-            default-state = "off";
-            retain-state-suspended;
-        };
     };
+};
+
+&tlmm {
+    jz03_usb_id_default: usb-id-default-state {
+        pins = "gpio121";
+        function = "gpio";
+        drive-strength = <8>;
+        input-enable;
+        bias-pull-up;
+    };
+};
+
+&usb {
+    dr_mode = "peripheral";
+    /delete-property/ usb-role-switch;
+    extcon = <&jz03_usb_id>;
+};
+
+&usb_hs_phy {
+    extcon = <&jz03_usb_id>;
 };
 
 // Reuse the fixed reservations seen in the known bootable Debian boot FDT.
