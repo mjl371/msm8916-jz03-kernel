@@ -1,7 +1,7 @@
-name: Build JZ03 Debian 13 ARM64
+name: Build JZ03 Debian 13 USB root debug
 on:
   push:
-    branches: [debian13-jz03]
+    branches: [debian13-jz03-debug]
     paths:
       - '.github/workflows/build-debian13.yml'
       - 'scripts/**'
@@ -45,7 +45,7 @@ jobs:
           sudo apt-get install -y gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu bc bison flex libssl-dev libelf-dev build-essential git rsync kmod cpio device-tree-compiler xz-utils zstd
       - name: Validate scripts
         run: |
-          bash -n scripts/build-kernel.sh scripts/build-debian13.sh scripts/configure-debian13.sh scripts/inject-ssh-key.sh
+          for f in scripts/build-kernel.sh scripts/build-debian13.sh scripts/configure-debian13.sh scripts/inject-ssh-key.sh scripts/set-root-password.sh; do bash -n "$f"; done
           python3 -m py_compile scripts/make-debian-boot.py
       - name: Build kernel
         env:
@@ -88,7 +88,7 @@ jobs:
         run: cd dist-debian13 && sha256sum -c SHA256SUMS
       - uses: actions/upload-artifact@v4
         with:
-          name: jz03-debian13-arm64-4g
+          name: jz03-debian13-arm64-4g-debug
           path: dist-debian13/
           compression-level: 0
           if-no-files-found: error
