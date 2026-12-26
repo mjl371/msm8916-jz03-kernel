@@ -83,84 +83,8 @@ printf 'RESUME=none\n' > "$ROOT/etc/initramfs-tools/conf.d/resume"
 # Only the new kernel's modules are staged, and root disk drivers are built in.
 chroot "$ROOT" depmod -a "$REL"
 bash "$BASE/scripts/configure-debian13.sh" "$ROOT"
-# Optional lab root password hash supplied via a protected Actions secret.
-# Never put passwords or password hashes into repository code or logs.
-if [[ -n ${ROOT_PASSWORD_HASH:-} ]]; then
-  [[ $ROOT_PASSWORD_HASH == '$6
-if [[ -n ${SSH_PUBLIC_KEY:-} ]]; then
-  printf '%s\n' "$SSH_PUBLIC_KEY" > "$ROOT/root/.ssh/authorized_keys"
-  ssh-keygen -l -f "$ROOT/root/.ssh/authorized_keys" >/dev/null
-  chmod 0600 "$ROOT/root/.ssh/authorized_keys"
-fi
-# Generate a genuinely matching initramfs; no stale modules from host or 5.15.
-chroot "$ROOT" env DEBIAN_FRONTEND=noninteractive mkinitramfs -c gzip -o "/boot/initrd.img-$REL" "$REL"
-test -s "$ROOT/boot/initrd.img-$REL"
-cp "$ROOT/boot/initrd.img-$REL" "$OUT/initrd.img"
-python3 "$BASE/scripts/make-debian-boot.py" "$KERNEL/Image.gz-dtb" "$OUT/initrd.img" "$UUID" "$OUT/boot.img"
-chroot "$ROOT" dpkg-query -W -f='${Package}\t${Version}\n' > "$OUT/packages.tsv"
-cp "$KERNEL"/{kernel-release.txt,build-info.txt,kernel.config,msm8916-jz03-v20.dtb,Image.gz-dtb} "$OUT/"
-cp "$BASE/DEBIAN13.md" "$OUT/"
-cp "$BASE/scripts/inject-ssh-key.sh" "$OUT/"
-printf 'rootfs_uuid=%s\nrootfs_bytes=%s\nkernel=%s\n' "$UUID" "$((SIZE*1024*1024))" "$REL" > "$OUT/image-info.txt"
-# Never ship cloned machine identity, host keys, resolver state or CI metadata.
-rm -f "$ROOT/usr/sbin/policy-rc.d" "$ROOT/etc/ssh/ssh_host_"* "$ROOT/var/lib/dbus/machine-id" "$ROOT/var/lib/systemd/random-seed"
-: > "$ROOT/etc/machine-id"
-ln -s /etc/machine-id "$ROOT/var/lib/dbus/machine-id"
-rm -f "$ROOT/etc/resolv.conf"
-ln -s /run/NetworkManager/resolv.conf "$ROOT/etc/resolv.conf"
-rm -rf "$ROOT/var/lib/apt/lists/"* "$ROOT/var/cache/apt/archives/"*.deb "$ROOT/var/log/"*.log "$ROOT/tmp/"*
-for m in dev/pts dev sys proc; do umount "$ROOT/$m"; done
-du -sh "$ROOT"
-IMG="$OUT/rootfs.ext4.img"
-truncate -s "${SIZE}M" "$IMG"
-mkfs.ext4 -F -m 1 -L jz03-rootfs -U "$UUID" -d "$ROOT" "$IMG"
-e2fsck -fn "$IMG"
-test "$(blkid -p -s UUID -o value "$IMG")" = "$UUID"
-debugfs -R "stat /boot/initrd.img-$REL" "$IMG"
-debugfs -R "cat /etc/apt/sources.list.d/debian.sources" "$IMG" | grep -q 'mirrors.aliyun.com'
-zstd -T0 -10 --rm "$IMG"
-(cd "$OUT"; find . -maxdepth 1 -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS)
-echo "Debian 13 ARM64 4G image built and filesystem verified. Hardware not tested."
-* && $ROOT_PASSWORD_HASH != *
-if [[ -n ${SSH_PUBLIC_KEY:-} ]]; then
-  printf '%s\n' "$SSH_PUBLIC_KEY" > "$ROOT/root/.ssh/authorized_keys"
-  ssh-keygen -l -f "$ROOT/root/.ssh/authorized_keys" >/dev/null
-  chmod 0600 "$ROOT/root/.ssh/authorized_keys"
-fi
-# Generate a genuinely matching initramfs; no stale modules from host or 5.15.
-chroot "$ROOT" env DEBIAN_FRONTEND=noninteractive mkinitramfs -c gzip -o "/boot/initrd.img-$REL" "$REL"
-test -s "$ROOT/boot/initrd.img-$REL"
-cp "$ROOT/boot/initrd.img-$REL" "$OUT/initrd.img"
-python3 "$BASE/scripts/make-debian-boot.py" "$KERNEL/Image.gz-dtb" "$OUT/initrd.img" "$UUID" "$OUT/boot.img"
-chroot "$ROOT" dpkg-query -W -f='${Package}\t${Version}\n' > "$OUT/packages.tsv"
-cp "$KERNEL"/{kernel-release.txt,build-info.txt,kernel.config,msm8916-jz03-v20.dtb,Image.gz-dtb} "$OUT/"
-cp "$BASE/DEBIAN13.md" "$OUT/"
-cp "$BASE/scripts/inject-ssh-key.sh" "$OUT/"
-printf 'rootfs_uuid=%s\nrootfs_bytes=%s\nkernel=%s\n' "$UUID" "$((SIZE*1024*1024))" "$REL" > "$OUT/image-info.txt"
-# Never ship cloned machine identity, host keys, resolver state or CI metadata.
-rm -f "$ROOT/usr/sbin/policy-rc.d" "$ROOT/etc/ssh/ssh_host_"* "$ROOT/var/lib/dbus/machine-id" "$ROOT/var/lib/systemd/random-seed"
-: > "$ROOT/etc/machine-id"
-ln -s /etc/machine-id "$ROOT/var/lib/dbus/machine-id"
-rm -f "$ROOT/etc/resolv.conf"
-ln -s /run/NetworkManager/resolv.conf "$ROOT/etc/resolv.conf"
-rm -rf "$ROOT/var/lib/apt/lists/"* "$ROOT/var/cache/apt/archives/"*.deb "$ROOT/var/log/"*.log "$ROOT/tmp/"*
-for m in dev/pts dev sys proc; do umount "$ROOT/$m"; done
-du -sh "$ROOT"
-IMG="$OUT/rootfs.ext4.img"
-truncate -s "${SIZE}M" "$IMG"
-mkfs.ext4 -F -m 1 -L jz03-rootfs -U "$UUID" -d "$ROOT" "$IMG"
-e2fsck -fn "$IMG"
-test "$(blkid -p -s UUID -o value "$IMG")" = "$UUID"
-debugfs -R "stat /boot/initrd.img-$REL" "$IMG"
-debugfs -R "cat /etc/apt/sources.list.d/debian.sources" "$IMG" | grep -q 'mirrors.aliyun.com'
-zstd -T0 -10 --rm "$IMG"
-(cd "$OUT"; find . -maxdepth 1 -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS)
-echo "Debian 13 ARM64 4G image built and filesystem verified. Hardware not tested."
-\n'* && $ROOT_PASSWORD_HASH != *:* ]] || { echo 'Expected a SHA-512 crypt hash'; exit 2; }
-  printf 'root:%s\n' "$ROOT_PASSWORD_HASH" | chroot "$ROOT" chpasswd -e
-else
-  chroot "$ROOT" passwd -l root
-fi
+# Lock root in the public artifact. Provision a password privately offline or using USB ADB.
+chroot "$ROOT" passwd -l root
 test -x "$ROOT/usr/lib/android-sdk/platform-tools/adbd"
 chroot "$ROOT" /usr/lib/android-sdk/platform-tools/adbd --version
 if [[ -n ${SSH_PUBLIC_KEY:-} ]]; then
@@ -176,7 +100,7 @@ python3 "$BASE/scripts/make-debian-boot.py" "$KERNEL/Image.gz-dtb" "$OUT/initrd.
 chroot "$ROOT" dpkg-query -W -f='${Package}\t${Version}\n' > "$OUT/packages.tsv"
 cp "$KERNEL"/{kernel-release.txt,build-info.txt,kernel.config,msm8916-jz03-v20.dtb,Image.gz-dtb} "$OUT/"
 cp "$BASE/DEBIAN13.md" "$OUT/"
-cp "$BASE/scripts/inject-ssh-key.sh" "$OUT/"
+cp "$BASE/scripts/inject-ssh-key.sh" "$BASE/scripts/set-root-password.sh" "$OUT/"
 printf 'rootfs_uuid=%s\nrootfs_bytes=%s\nkernel=%s\n' "$UUID" "$((SIZE*1024*1024))" "$REL" > "$OUT/image-info.txt"
 # Never ship cloned machine identity, host keys, resolver state or CI metadata.
 rm -f "$ROOT/usr/sbin/policy-rc.d" "$ROOT/etc/ssh/ssh_host_"* "$ROOT/var/lib/dbus/machine-id" "$ROOT/var/lib/systemd/random-seed"
