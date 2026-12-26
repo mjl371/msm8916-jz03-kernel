@@ -1,0 +1,95 @@
+name: Build JZ03 Debian 13 ARM64
+on:
+  push:
+    branches: [debian13-jz03]
+    paths:
+      - '.github/workflows/build-debian13.yml'
+      - 'scripts/**'
+      - 'configs/**'
+      - 'dts/**'
+      - 'DEBIAN13.md'
+  workflow_dispatch:
+    inputs:
+      rootfs_mib:
+        description: 'Uncompressed ext4 size in MiB (verify actual partition capacity)'
+        required: true
+        default: '1536'
+        type: string
+      ssh_public_key:
+        description: 'Optional SSH public key (never a private key or password)'
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: debian13-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  kernel:
+    name: Build pinned 7.4 JZ03 4G kernel
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            scripts
+            configs
+            dts
+      - name: Install cross toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu bc bison flex libssl-dev libelf-dev build-essential git rsync kmod cpio device-tree-compiler xz-utils zstd
+      - name: Validate scripts
+        run: |
+          bash -n scripts/build-kernel.sh scripts/build-debian13.sh scripts/configure-debian13.sh scripts/inject-ssh-key.sh
+          python3 -m py_compile scripts/make-debian-boot.py
+      - name: Build kernel
+        env:
+          VARIANT: 4g
+          DIST_DIR: ${{ github.workspace }}/dist-kernel
+        run: bash scripts/build-kernel.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: jz03-debian13-kernel
+          path: dist-kernel/
+          if-no-files-found: error
+          retention-days: 30
+
+  rootfs:
+    name: Debian 13 native ARM64 image and boot filesystem
+    needs: kernel
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            scripts
+            configs
+            dts
+      - uses: actions/download-artifact@v4
+        with:
+          name: jz03-debian13-kernel
+          path: dist-kernel
+      - name: Build Debian 13 image with signed packages
+        env:
+          ROOTFS_MIB: ${{ inputs.rootfs_mib || '1536' }}
+          SSH_PUBLIC_KEY: ${{ inputs.ssh_public_key || '' }}
+        run: |
+          docker run --rm --privileged \
+            -e ROOTFS_MIB -e SSH_PUBLIC_KEY \
+            -v "$PWD:/work" -w /work debian:trixie \
+            bash -ec 'apt-get update && apt-get install --no-install-recommends -y debootstrap debian-archive-keyring ca-certificates e2fsprogs zstd python3 openssh-client util-linux && bash scripts/build-debian13.sh /work/dist-kernel /work/dist-debian13'
+      - name: Verify delivered file digests
+        run: cd dist-debian13 && sha256sum -c SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: jz03-debian13-arm64-4g
+          path: dist-debian13/
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 30
