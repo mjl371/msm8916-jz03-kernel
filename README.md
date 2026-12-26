@@ -1,4 +1,4 @@
-# JZ03 V20 · MSM8916 Linux 内核
+# JZ03 · MSM8916 Linux 内核
 
 `main` 分支同时整合 [Linux 6.18.71 LTS](https://github.com/gregkh/linux/tree/68322516d3972657bbf338e17fd1dcad276aa2ad) 和 [Linux 7.4 mainline](https://github.com/torvalds/linux/tree/87b69755cfd30f028f8f8822a7f1ea88036f7d88) 两个固定版本。在 [Actions](https://github.com/mjl371/msm8916-jz03-kernel/actions) 选择 `Build JZ03 Linux 6.18 LTS and 7.4 mainline` 运行一次工作流（或推送内核配置、设备树、脚本、BUILD.md、工作流修改到 `main`），会以 `KVER × VARIANT` 矩阵并行编译 4 份产物：两个内核版本各含 4g 与 nomodem 两版。
 
@@ -6,7 +6,7 @@
 
 | 内核版本 | 上游 | 板级差异 |
 | --- | --- | --- |
-| `6.18.71` | gregkh/linux v6.18.71 | 共用 `dts/msm8916-jz03-v20.dts` |
+| `6.18.71` | gregkh/linux v6.18.71 | 共用 `dts/msm8916-jz03.dts` |
 | `7.4` | torvalds/linux v7.4 | 追加 `dts/jz03-7.4.dtsi`，显式指定 MPSS/WCNSS/Venus/MBA 固定预留并按地址命名 carveout 节点 |
 
 | 变体 | 蜂窝功能 | 内存 | 适用场景 |

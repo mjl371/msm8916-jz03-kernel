@@ -1,4 +1,4 @@
-# JZ03 V20 原厂 Android boot.img 设备树分析
+# JZ03 原厂 Android boot.img 设备树分析
 
 来源：仓库已上传的 android/21.boot.img（SHA256 47ebf5774de7331c26aa59c301ba387f04724e067d6a69ee661430ddf04ab48d）。只解析现有二进制的 boot header 和 FDT，没有执行其代码、修改镜像或复制固件。
 

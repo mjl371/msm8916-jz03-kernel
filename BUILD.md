@@ -1,10 +1,10 @@
-# JZ03 V20 Linux 6.18.71 LTS / 7.4 mainline 实验编译
+# JZ03 Linux 6.18.71 LTS / 7.4 mainline 实验编译
 
-## JZ03 V20 升级与复用
+## JZ03 升级与复用
 
-6.18.71 和 7.4.0 的前一版已在 JZ03 V20 启动。新构建在同一个 `main` 分支同时提供两个内核版本，按 `KVER`（6.18.71 / 7.4）与 `VARIANT`（4g / nomodem）组合，共 4 个独立产物；内核后缀为 `-jz03-<版本类型>-b<流水号>`。nomodem 在编译时移除 MSS 和 MPSS、MBA 预留区，保留 WCNSS。下文基带、SIM 与蜂窝检查仅适用于 4g。两版均需单独测试。
+6.18.71 和 7.4.0 的前一版已在 JZ03 启动。新构建在同一个 `main` 分支同时提供两个内核版本，按 `KVER`（6.18.71 / 7.4）与 `VARIANT`（4g / nomodem）组合，共 4 个独立产物；内核后缀为 `-jz03-<版本类型>-b<流水号>`。nomodem 在编译时移除 MSS 和 MPSS、MBA 预留区，保留 WCNSS。下文基带、SIM 与蜂窝检查仅适用于 4g。两版均需单独测试。
 
-1. `scripts/build-kernel.sh` 通过 `KVER` 选择固定上游仓库与 commit，产物名自动读取 kernel-release.txt。保留 dts、configs 和 scripts；`dts/msm8916-jz03-v20.dts` 为两版共用板级配置，7.4 另追加 `dts/jz03-7.4.dtsi`。构建脚本只在专用源码工作树修改 msm8916.dtsi，不要用该工作树构建其他板型。verify-board.sh 校验最终 DTB。若上游节点改变，先核对绑定再更新检查。
+1. `scripts/build-kernel.sh` 通过 `KVER` 选择固定上游仓库与 commit，产物名自动读取 kernel-release.txt。保留 dts、configs 和 scripts；`dts/msm8916-jz03.dts` 为两版共用板级配置，7.4 另追加 `dts/jz03-7.4.dtsi`。构建脚本只在专用源码工作树修改 msm8916.dtsi，不要用该工作树构建其他板型。verify-board.sh 校验最终 DTB。若上游节点改变，先核对绑定再更新检查。
 2. 在目标 Debian 核对 SHA256SUMS，按下文安装同版本模块，把 kernel.config 复制到 /boot/config-<kernelrelease>，用 mkinitramfs -c gzip -o initrd.img <kernelrelease> 生成新 ramdisk。用正常启动的原机 Debian boot 作模板，打包时传入 --ramdisk initrd.img。不要复用其他版本的 initramfs。
 3. 仅针对已有 Mobian USB、NetworkManager 的 USB 共享连接、adbd 和只读 rmtfs 的 OpenStick Debian，在首次升级时执行 sudo sh setup-debian.sh。已安装旧版 618-modules.conf 的设备也要执行一次，让 USB 预加载独立于基带节点。脚本覆盖同名的两个 systemd drop-in 和 95-jz03-usb0.conf，启用 USB 和 rmtfs 自启动，禁用 zramswap 自启动，创建 /etc/wbd-autostart.off。不会安装固件、改写 NV、重启或刷机。已有自定义配置请先备份。保留内核 ZRAM 能力。
 4. 通过 fastboot boot 临时验证。检查 RNDIS、ADB、蓝牙和 sh check-cellular.sh。安装 WinXPlay 的设备可用 wbd-mode.sh video 或 wbd-mode.sh net 切换。显示模式会占用控制器，切换前保留 Wi-Fi 管理。
@@ -25,7 +25,7 @@
 | `6.18.71` | [gregkh/linux v6.18.71](https://github.com/gregkh/linux/tree/68322516d3972657bbf338e17fd1dcad276aa2ad) | `68322516d3972657bbf338e17fd1dcad276aa2ad` |
 | `7.4` | [torvalds/linux v7.4](https://github.com/torvalds/linux/tree/87b69755cfd30f028f8f8822a7f1ea88036f7d88) | `87b69755cfd30f028f8f8822a7f1ea88036f7d88` |
 
-配置基线取自 msm8916-mainline/linux 的 msm8916_defconfig（ea3a5c52f8f62f6464b6cdc06b700f0704f1c04a）。设备树从相同内核的 msm8916-ufi.dtsi 派生；JZ03 V20 已知 Reset GPIO8 低有效 / KEY_F1（15 ms 消抖），红灯 GPIO6、绿灯 GPIO7 高有效。USB 按设备端 peripheral 使用。已核对用户私下提供的当前 Debian boot、运行 DTB 和配置；仍须以原厂 GPIO 为硬件证据，因为旧 Debian 来自其他型号。
+配置基线取自 msm8916-mainline/linux 的 msm8916_defconfig（ea3a5c52f8f62f6464b6cdc06b700f0704f1c04a）。设备树从相同内核的 msm8916-ufi.dtsi 派生；JZ03 已知 Reset GPIO8 低有效 / KEY_F1（15 ms 消抖），红灯 GPIO6、绿灯 GPIO7 高有效。USB 按设备端 peripheral 使用。已核对用户私下提供的当前 Debian boot、运行 DTB 和配置；仍须以原厂 GPIO 为硬件证据，因为旧 Debian 来自其他型号。
 
 **编译成功不等于设备可启动。** 目前是 experimental，保留 Android 备份与系统所有分区，不会自动刷机。仓库 android/ 下是原厂 Android 相关备份，不是当前可启动 Debian boot.img，禁止以其直接作为 Linux 打包模板。
 
@@ -40,7 +40,7 @@
 ## GitHub Actions
 `main` 分支 push 或手工 Run workflow 时，`.github/workflows/build-kernel.yml` 以 `kernel`（6.18.71 / 7.4）× `variant`（4g / nomodem）矩阵并行构建 4 份产物，共享同一次运行的 `github.run_number`。构建产物包含：
 - Image / Image.gz / Image.gz-dtb；
-- msm8916-jz03-v20.dtb 与反编译 DTS；
+- msm8916-jz03.dtb 与反编译 DTS；
 - linux-modules-<kernelrelease>.tar.gz、kernel.config、kernel-release.txt、build-info.txt、SHA256SUMS；
 - 实机检查脚本、离线 boot v0 打包辅助工具（不写设备）。
 - source-overlays：配置、DTS、构建脚本和 Linux COPYING；对应内核源码为 build-info 给定固定上游 commit。不要分发设备固件或当前系统日志。

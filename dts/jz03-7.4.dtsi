@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-only
-// Appended to msm8916-jz03-v20.dts only for Linux 7.4 builds.
+// Appended to msm8916-jz03.dts only for Linux 7.4 builds.
 // Reuse the fixed reservations seen in the known bootable Debian boot FDT.
 // The old board firmware had an enabled MSS node in the boot image, but its
 // runtime FDT had MSS disabled by the boot chain. Test bootloader policy too.
