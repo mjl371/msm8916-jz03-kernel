@@ -29,7 +29,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
           sparse-checkout: |
@@ -63,7 +63,7 @@ jobs:
           echo "release=${release/-jz03-/-}" >> "$GITHUB_OUTPUT"
       - name: Upload compiled artifacts
         if: success()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: jz03-linux-${{ steps.version.outputs.release }}
           path: dist/
@@ -71,7 +71,7 @@ jobs:
           retention-days: 30
       - name: Upload build log and resolved config
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: jz03-${{ matrix.kernel }}-build-diagnostics-${{ matrix.variant }}-b${{ github.run_number }}
           path: |

@@ -33,7 +33,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           sparse-checkout: |
             scripts
@@ -53,7 +53,7 @@ jobs:
           VARIANT: 4g
           DIST_DIR: ${{ github.workspace }}/dist-kernel
         run: bash scripts/build-kernel.sh
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: jz03-debian13-kernel
           path: dist-kernel/
@@ -66,13 +66,13 @@ jobs:
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 90
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           sparse-checkout: |
             scripts
             configs
             dts
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: jz03-debian13-kernel
           path: dist-kernel
@@ -87,7 +87,7 @@ jobs:
             bash -ec 'apt-get update && apt-get install --no-install-recommends -y debootstrap debian-archive-keyring ca-certificates e2fsprogs zstd python3 openssh-client util-linux && bash scripts/build-debian13.sh /work/dist-kernel /work/dist-debian13'
       - name: Verify delivered file digests
         run: cd dist-debian13 && sha256sum -c SHA256SUMS
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: jz03-debian13-arm64-4g-debug
           path: dist-debian13/
