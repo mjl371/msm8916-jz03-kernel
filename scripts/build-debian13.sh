@@ -74,7 +74,15 @@ chroot "$ROOT" apt-get clean
 test -s "$ROOT/usr/lib/firmware/qcom/apq8016/wcnss.mbn"
 test -s "$ROOT/usr/lib/firmware/qcom/venus-1.8/venus.mbn"
 test -s "$ROOT/usr/share/doc/firmware-qcom-soc/copyright"
-test -s "$ROOT/usr/lib/firmware/regulatory.db"
+# wireless-regdb is managed by update-alternatives using absolute symlinks.
+# Resolve them inside the target root, never against the runner's /etc.
+for db in /lib/firmware/regulatory.db /lib/firmware/regulatory.db.p7s; do
+  if ! chroot "$ROOT" /usr/bin/test -s "$db"; then
+    echo "Missing wireless-regdb target file in rootfs: $db" >&2
+    exit 1
+  fi
+  chroot "$ROOT" /usr/bin/readlink -f "$db"
+done
 du -sh "$ROOT/usr/lib/firmware/qcom"
 # Final installed system uses the user's requested mirror. CI uses the signed
 # official archives above to avoid international runner-to-China failures.
