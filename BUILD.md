@@ -34,6 +34,7 @@
 - 启用 BT Classic/BLE、RFCOMM/TTY、btqcomsmd 模块，允许加载/卸载诊断；WCN36XX、WCNSS remoteproc/control 模块。
 - 4G：QCOM Q6V5 MSS、BAM DMUX、QRTR/SMD、RPMSG 字符设备，保留原 ModemManager 与校准文件。
 - USB：RNDIS、ECM/NCM、Mass Storage、ACM、FunctionFS、loopback，单一和复合 gadget 使用 ConfigFS；是否支持同时绑定由控制器端点资源与主机驱动决定。旧 g_ether / g_mass_storage 与 configfs gadget 不要同时抢 UDC。
+- cfg80211 强制验证无线规则库签名（`CONFIG_CFG80211_REQUIRE_SIGNED_REGDB=y`），仅使用内核上游自带的 regdb 证书（`CONFIG_CFG80211_USE_KERNEL_REGDB_KEYS=y`，额外证书目录为空）。构建产物包含 `regdb-trusted-certs.pem`，供 Debian 镜像构建核验规则库签名。
 - Venus V4L2、IPv6、ZRAM、nftables、WireGuard 等配置。
 - [OpenXPlay UFI003 Device Support](https://github.com/OpenXPlay/OpenXPlay-Hardware/tree/main/UFI003) 的用户空间 bt-guard、配对窗口切换 Secure Connections、Wi-Fi 省电和 NM 扫描 MAC 策略不属于内核补丁；不把针对 5.15 的预编译 ko 装到新内核，也不自动覆盖 JZ03 Debian 的服务或固件。可在实机验证后再适配其 guard，正常保持 Secure Connections 开启，配对故障时才临时诊断（降低配对安全性），不要长期关闭。没有实测不能保证 0x05 消失。
 

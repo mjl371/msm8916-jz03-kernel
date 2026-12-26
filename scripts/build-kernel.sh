@@ -90,6 +90,29 @@ must() {
 }
 for x in EXTCON_USB_GPIO USB_CHIPIDEA_MSM PHY_QCOM_USB_HS LEDS_GPIO INPUT_UINPUT BLK_DEV_INITRD RD_GZIP MODULES MODULE_UNLOAD ARCH_QCOM IKCONFIG_PROC DEVTMPFS DEVTMPFS_MOUNT MMC MMC_BLOCK MMC_SDHCI_MSM EXT4_FS EFI_PARTITION USB_GADGET USB_CHIPIDEA_UDC USB_CONFIGFS_RNDIS USB_CONFIGFS_ECM USB_CONFIGFS_NCM USB_CONFIGFS_MASS_STORAGE USB_CONFIGFS_F_FS USB_CONFIGFS_ACM NETFILTER_ADVANCED NF_TABLES NF_TABLES_INET NF_TABLES_IPV4 NF_TABLES_IPV6 NETFILTER_NETLINK NF_NAT_MASQUERADE QCOM_RMTFS_MEM QCOM_SMEM QRTR QRTR_SMD RPMSG_CHAR RPMSG_CTRL RPMSG_QCOM_SMD BT_BREDR BT_LE BT_RFCOMM_TTY; do must "$x" y; done
 for x in BT BT_QCOMSMD BT_RFCOMM WCN36XX QCOM_WCNSS_PIL QCOM_WCNSS_CTRL QCOM_BAM_DMUX QCOM_Q6V5_MSS RPMSG_WWAN_CTRL USB_CONFIGFS VIDEO_QCOM_VENUS NF_CONNTRACK NF_NAT NFT_CT NFT_NAT NFT_MASQ NFT_REJECT NFT_REJECT_IPV4 NFT_REJECT_IPV6 NFT_REJECT_INET NF_REJECT_IPV4 NF_REJECT_IPV6 NF_CONNTRACK_FTP NF_CONNTRACK_IRC NF_CONNTRACK_SIP NF_CONNTRACK_TFTP NF_CONNTRACK_PPTP NF_CONNTRACK_H323 NF_NAT_FTP NF_NAT_IRC NF_NAT_SIP NF_NAT_TFTP NF_NAT_PPTP NF_NAT_H323; do must "$x" m; done
+# Require signed regdb with precisely the upstream kernel's shipped trust anchors.
+must CFG80211 m
+must CFG80211_REQUIRE_SIGNED_REGDB y
+must CFG80211_USE_KERNEL_REGDB_KEYS y
+# Hidden string Kconfig may be omitted entirely; reject any nonempty extra key directory.
+if grep -qE '^CONFIG_CFG80211_EXTRA_REGDB_KEYDIR="[^"]' "$OBJ/.config"; then
+  echo "Unexpected extra regulatory trust anchors" >&2
+  exit 1
+fi
+# Export the same public X.509 certificates that cfg80211's Makefile embeds.
+# Include this bundle in SHA256SUMS so the image builder can reject mismatched dbs.
+python3 - "$SRC/net/wireless/certs" > "$DIST/regdb-trusted-certs.pem" <<'PY'
+import pathlib, re, subprocess, sys
+certs = sorted(pathlib.Path(sys.argv[1]).glob("*.hex"))
+if not certs:
+    raise SystemExit("No upstream regulatory certificates in kernel source")
+for cert in certs:
+    source = re.sub(r"/\*.*?\*/", "", cert.read_text(), flags=re.S)
+    der = bytes(int(token, 16) for token in re.findall(r"0x([0-9a-fA-F]{2})\b", source))
+    subprocess.run(["openssl", "x509", "-inform", "DER", "-outform", "PEM"],
+                   input=der, check=True)
+PY
+test -s "$DIST/regdb-trusted-certs.pem"
 make O="$OBJ" -j"${JOBS:-$(nproc)}" Image Image.gz qcom/msm8916-jz03.dtb modules
 release=$(make -s O="$OBJ" kernelrelease)
 expected=$KVER

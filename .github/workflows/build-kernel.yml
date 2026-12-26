@@ -42,7 +42,7 @@ jobs:
       - name: Install cross toolchain
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends build-essential gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu bc bison flex libssl-dev libelf-dev git rsync kmod cpio device-tree-compiler xz-utils zstd
+          sudo apt-get install -y --no-install-recommends build-essential gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu bc bison flex libssl-dev openssl libelf-dev git rsync kmod cpio device-tree-compiler xz-utils zstd
       - name: Check scripts
         run: |
           bash -n scripts/build-kernel.sh
