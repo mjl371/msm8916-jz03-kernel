@@ -1,4 +1,4 @@
-# JZ03 V20 · MSM8916 Linux 内核
+# JZ03 · MSM8916 Linux 内核
 
 [main · 6.18 LTS](https://github.com/mjl371/msm8916-jz03-kernel/tree/main) 和 [linux-7.4 · 7.4 主线](https://github.com/mjl371/msm8916-jz03-kernel/tree/linux-7.4) 独立构建。在 [Actions](https://github.com/mjl371/msm8916-jz03-kernel/actions) 选择对应分支运行一次工作流，就会并行编译两个版本。推送内核配置、设备树、脚本、BUILD.md 或工作流修改也会触发构建。
 

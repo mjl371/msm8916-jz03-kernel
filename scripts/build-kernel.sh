@@ -39,13 +39,13 @@ grep -F 'mba_mem: mba@8ea00000 {' "$SRC/arch/arm64/boot/dts/qcom/msm8916.dtsi"
 soc="$SRC/arch/arm64/boot/dts/qcom/msm8916.dtsi"
 sed -i 's/mpss: remoteproc@4080000 {/mpss: modem@4080000 {/' "$soc"
 grep -F 'mpss: modem@4080000 {' "$soc"
-board="$SRC/arch/arm64/boot/dts/qcom/msm8916-jz03-v20.dts"
-cp "$BASE/dts/msm8916-jz03-v20.dts" "$board"
+board="$SRC/arch/arm64/boot/dts/qcom/msm8916-jz03.dts"
+cp "$BASE/dts/msm8916-jz03.dts" "$board"
 if [[ $VARIANT == nomodem ]]; then
   cat "$BASE/dts/jz03-nomodem.dtsi" >> "$board"
 fi
-grep -q 'msm8916-jz03-v20.dtb' "$SRC/arch/arm64/boot/dts/qcom/Makefile" ||
-  printf '\ndtb-$(CONFIG_ARCH_QCOM) += msm8916-jz03-v20.dtb\n' >> "$SRC/arch/arm64/boot/dts/qcom/Makefile"
+grep -q 'msm8916-jz03.dtb' "$SRC/arch/arm64/boot/dts/qcom/Makefile" ||
+  printf '\ndtb-$(CONFIG_ARCH_QCOM) += msm8916-jz03.dtb\n' >> "$SRC/arch/arm64/boot/dts/qcom/Makefile"
 mkdir -p "$OBJ" "$STAGE"
 cp "$BASE/configs/msm8916-base.config" "$OBJ/.config"
 cd "$SRC"
@@ -63,7 +63,7 @@ must() {
 }
 for x in EXTCON_USB_GPIO USB_CHIPIDEA_MSM PHY_QCOM_USB_HS LEDS_GPIO INPUT_UINPUT BLK_DEV_INITRD RD_GZIP MODULES MODULE_UNLOAD ARCH_QCOM IKCONFIG_PROC DEVTMPFS DEVTMPFS_MOUNT MMC MMC_BLOCK MMC_SDHCI_MSM EXT4_FS EFI_PARTITION USB_GADGET USB_CHIPIDEA_UDC USB_CONFIGFS_RNDIS USB_CONFIGFS_ECM USB_CONFIGFS_NCM USB_CONFIGFS_MASS_STORAGE USB_CONFIGFS_F_FS USB_CONFIGFS_ACM QCOM_RMTFS_MEM QCOM_SMEM QRTR QRTR_SMD RPMSG_CHAR RPMSG_CTRL RPMSG_QCOM_SMD BT_BREDR BT_LE BT_RFCOMM_TTY; do must "$x" y; done
 for x in BT BT_QCOMSMD BT_RFCOMM WCN36XX QCOM_WCNSS_PIL QCOM_WCNSS_CTRL QCOM_BAM_DMUX QCOM_Q6V5_MSS RPMSG_WWAN_CTRL USB_CONFIGFS VIDEO_QCOM_VENUS; do must "$x" m; done
-make O="$OBJ" -j"${JOBS:-$(nproc)}" Image Image.gz qcom/msm8916-jz03-v20.dtb modules
+make O="$OBJ" -j"${JOBS:-$(nproc)}" Image Image.gz qcom/msm8916-jz03.dtb modules
 release=$(make -s O="$OBJ" kernelrelease)
 expected=$KVER
 if [[ $expected == *.* && $expected != *.*.* ]]; then expected+=.0; fi
@@ -77,11 +77,11 @@ for mod in usb_f_fs libcomposite btqcomsmd rfcomm wcn36xx usb_f_mass_storage usb
 done
 cp "$OBJ/arch/arm64/boot/Image" "$DIST/Image"
 cp "$OBJ/arch/arm64/boot/Image.gz" "$DIST/Image.gz"
-cp "$OBJ/arch/arm64/boot/dts/qcom/msm8916-jz03-v20.dtb" "$DIST/"
-bash "$BASE/scripts/verify-board.sh" "$DIST/msm8916-jz03-v20.dtb" "$VARIANT"
+cp "$OBJ/arch/arm64/boot/dts/qcom/msm8916-jz03.dtb" "$DIST/"
+bash "$BASE/scripts/verify-board.sh" "$DIST/msm8916-jz03.dtb" "$VARIANT"
 cp "$BASE/scripts/setup-debian.sh" "$DIST/"
-cat "$DIST/Image.gz" "$DIST/msm8916-jz03-v20.dtb" > "$DIST/Image.gz-dtb"
-dtc -I dtb -O dts "$DIST/msm8916-jz03-v20.dtb" > "$DIST/msm8916-jz03-v20.compiled.dts"
+cat "$DIST/Image.gz" "$DIST/msm8916-jz03.dtb" > "$DIST/Image.gz-dtb"
+dtc -I dtb -O dts "$DIST/msm8916-jz03.dtb" > "$DIST/msm8916-jz03.compiled.dts"
 tar -C "$STAGE" -czf "$DIST/linux-modules-$release.tar.gz" "lib/modules/$release"
 printf '%s\n' "$release" > "$DIST/kernel-release.txt"
 {

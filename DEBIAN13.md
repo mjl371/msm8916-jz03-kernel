@@ -1,4 +1,4 @@
-# JZ03 V20 Debian 13 ARM64 4G 镜像（USB root 调试版）
+# JZ03 Debian 13 ARM64 4G 镜像（USB root 调试版）
 
 在当前 linux-7.4 分支的 JZ03 4G (实体 SIM) 适配上重新编译内核、构建全新 Debian 13 trixie ARM64 最小系统，而不是升级/复制旧 OpenStick 系统。内核变更后仍须实机验证。此分支的 CI 不会操作任何真实设备。
 

@@ -1,8 +1,8 @@
-# JZ03 V20 Linux 7.4 mainline 实验编译
+# JZ03 Linux 7.4 mainline 实验编译
 
-## JZ03 V20 升级与复用
+## JZ03 升级与复用
 
-6.18.71 和 7.4.0 的前一版已在 JZ03 V20 启动。新构建按 4g 和 nomodem 分包，内核后缀为 -jz03-<版本类型>-b<流水号>。nomodem 在编译时移除 MSS 和 MPSS、MBA 预留区，保留 WCNSS。下文基带、SIM 与蜂窝检查仅适用于 4g。两版均需单独测试。
+6.18.71 和 7.4.0 的前一版已在 JZ03 启动。新构建按 4g 和 nomodem 分包，内核后缀为 -jz03-<版本类型>-b<流水号>。nomodem 在编译时移除 MSS 和 MPSS、MBA 预留区，保留 WCNSS。下文基带、SIM 与蜂窝检查仅适用于 4g。两版均需单独测试。
 
 1. 更新 scripts/build-kernel.sh 的 KVER、EXPECTED、源码仓库，产物名自动读取 kernel-release.txt。保留 dts、configs 和 scripts。构建脚本只在专用源码工作树修改 msm8916.dtsi，不要用该工作树构建其他板型。verify-board.sh 校验最终 DTB。若上游节点改变，先核对绑定再更新检查。
 2. 在目标 Debian 核对 SHA256SUMS，按下文安装同版本模块，把 kernel.config 复制到 /boot/config-<kernelrelease>，用 mkinitramfs -c gzip -o initrd.img <kernelrelease> 生成新 ramdisk。用正常启动的原机 Debian boot 作模板，打包时传入 --ramdisk initrd.img。不要复用其他版本的 initramfs。
@@ -17,7 +17,7 @@
 - 蓝牙配对与 iAP2 通信已在基线观察到。新增 INPUT_UINPUT 供 AVRCP 使用，媒体按键及重启回连仍需测试。Venus 固件加载问题尚未解决。
 
 ## 目标
-保留现有 OpenStick Debian rootfs、分区表、设备专属 NV 与固件，仅测试 ARM64 内核、模块及设备树。源代码为 torvalds/linux v7.4（87b69755cfd30f028f8f8822a7f1ea88036f7d88），配置基线取自 msm8916-mainline/linux 的 msm8916_defconfig（ea3a5c52f8f62f6464b6cdc06b700f0704f1c04a），经 7.4 的 olddefconfig 重新解析，再验证关键配置。设备树从相同内核的 msm8916-ufi.dtsi 派生；JZ03 V20 已知 Reset GPIO8 低有效 / KEY_F1，红灯 GPIO6、绿灯 GPIO7 高有效。USB 按设备端 peripheral 使用。已核对用户私下提供的当前 Debian boot、运行 DTB 和配置；仍须以原厂 GPIO 为硬件证据，因为旧 Debian 来自其他型号。
+保留现有 OpenStick Debian rootfs、分区表、设备专属 NV 与固件，仅测试 ARM64 内核、模块及设备树。源代码为 torvalds/linux v7.4（87b69755cfd30f028f8f8822a7f1ea88036f7d88），配置基线取自 msm8916-mainline/linux 的 msm8916_defconfig（ea3a5c52f8f62f6464b6cdc06b700f0704f1c04a），经 7.4 的 olddefconfig 重新解析，再验证关键配置。设备树从相同内核的 msm8916-ufi.dtsi 派生；JZ03 已知 Reset GPIO8 低有效 / KEY_F1，红灯 GPIO6、绿灯 GPIO7 高有效。USB 按设备端 peripheral 使用。已核对用户私下提供的当前 Debian boot、运行 DTB 和配置；仍须以原厂 GPIO 为硬件证据，因为旧 Debian 来自其他型号。
 
 **编译成功不等于设备可启动。** 目前是 experimental，保留 Android 备份与系统所有分区，不会自动刷机。仓库 android/ 下是原厂 Android 相关备份，不是当前可启动 Debian boot.img，禁止以其直接作为 Linux 打包模板。
 
@@ -32,7 +32,7 @@
 ## GitHub Actions
 push 或手工 Run workflow。构建产物包含：
 - Image / Image.gz / Image.gz-dtb；
-- msm8916-jz03-v20.dtb 与反编译 DTS；
+- msm8916-jz03.dtb 与反编译 DTS；
 - linux-modules-<kernelrelease>.tar.gz、kernel.config、kernel-release.txt、build-info.txt、SHA256SUMS；
 - 实机检查脚本、离线 boot v0 打包辅助工具（不写设备）。
 - source-overlays：配置、DTS、构建脚本和 Linux COPYING；对应内核源码为 build-info 给定固定上游 commit。不要分发设备固件或当前系统日志。

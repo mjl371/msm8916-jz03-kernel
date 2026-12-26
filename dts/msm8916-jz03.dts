@@ -3,13 +3,13 @@
 #include "msm8916-ufi.dtsi"
 #include <dt-bindings/input/input.h>
 
-/* Experimental JZ03 V20 board profile.
+/* Experimental JZ03 board profile.
  * Common hardware from upstream msm8916-ufi.dtsi; GPIOs confirmed in both stock Android QCDT FDTs.
  * Drive only SIM select GPIO21. Leave hot detect GPIO20 untouched.
  */
 / {
-    model = "JZ03 V20 4G Modem Stick (experimental)";
-    compatible = "xiaoxun,jz03-v20", "qcom,msm8916";
+    model = "JZ03 4G Modem Stick (experimental)";
+    compatible = "xiaoxun,jz03", "qcom,msm8916";
 };
 
 /delete-node/ &led_b;
