@@ -1,7 +1,7 @@
 name: Build JZ03 Debian 13 USB root debug
 on:
   push:
-    branches: [debian13-jz03-debug]
+    branches: [debian13]
     paths:
       - '.github/workflows/build-debian13.yml'
       - 'scripts/**'
