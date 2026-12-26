@@ -37,17 +37,23 @@ jobs:
         run: |
           bash -n scripts/build-kernel.sh
           sh -n scripts/check-device.sh
-          python3 -m py_compile scripts/repack-boot.py
+          sh -n scripts/check-cellular.sh
+          sh -n scripts/setup-debian.sh
+          bash -n scripts/verify-board.sh
+          PYTHONPYCACHEPREFIX="$RUNNER_TEMP/pycache" python3 -m py_compile scripts/repack-boot.py
       - name: Build pinned Linux and verify options
         run: |
           mkdir -p dist
           set -o pipefail
           bash scripts/build-kernel.sh 2>&1 | tee build.log
+      - name: Read actual kernel release
+        id: version
+        run: echo "release=$(cat dist/kernel-release.txt)" >> "$GITHUB_OUTPUT"
       - name: Upload compiled artifacts
         if: success()
         uses: actions/upload-artifact@v4
         with:
-          name: jz03-linux-6.18.71-experimental
+          name: jz03-linux-${{ steps.version.outputs.release }}-experimental
           path: dist/
           if-no-files-found: error
           retention-days: 30

@@ -1,5 +1,21 @@
 # JZ03 V20 Linux 6.18.71 LTS 实验编译
 
+## JZ03 V20 升级与复用
+
+实机基线为 6.18.71 的手工修正版。新构建使用 jz03-v2 版本后缀，避免覆盖旧模块。每次换内核需重新验证，7.4 的固定内存布局尚未实机验证。
+
+1. 更新 scripts/build-kernel.sh 的 KVER、EXPECTED、源码仓库，产物名自动读取 kernel-release.txt。保留 dts、configs 和 scripts。构建脚本只在专用源码工作树修改 msm8916.dtsi，不要用该工作树构建其他板型。verify-board.sh 校验最终 DTB。若上游节点改变，先核对绑定再更新检查。
+2. 在目标 Debian 核对 SHA256SUMS，按下文安装同版本模块，把 kernel.config 复制到 /boot/config-<kernelrelease>，用 mkinitramfs -c gzip -o initrd.img <kernelrelease> 生成新 ramdisk。用正常启动的原机 Debian boot 作模板，打包时传入 --ramdisk initrd.img。不要复用其他版本的 initramfs。
+3. 仅针对已有 Mobian USB、NetworkManager 的 USB 共享连接、adbd 和只读 rmtfs 的 OpenStick Debian，在首次升级时执行 sudo sh setup-debian.sh。已安装旧版 618-modules.conf 的设备也要执行一次，以取消版本硬编码。脚本覆盖同名的两个 systemd drop-in 和 95-jz03-usb0.conf，启用 USB 和 rmtfs 自启动，禁用 zramswap 自启动，创建 /etc/wbd-autostart.off。不会安装固件、改写 NV、重启或刷机。已有自定义配置请先备份。保留内核 ZRAM 能力。
+4. 通过 fastboot boot 临时验证。检查 RNDIS、ADB、蓝牙和 sh check-cellular.sh。安装 WinXPlay 的设备可用 wbd-mode.sh video 或 wbd-mode.sh net 切换。显示模式会占用控制器，切换前保留 Wi-Fi 管理。
+
+### 已验证的板级差异和限制
+
+- USB 控制器与 PHY 共用 GPIO121 上拉检测。预加载 libcomposite、usb_f_fs、usb_f_rndis，允许 NetworkManager 管理 usb0。
+- 本机 LK1ST 在临时启动时未采纳 /boot/lk2nd_rproc_mode 中的 all。使用 modem@4080000 保留 MSS 及 MBA/MPSS 预留内存，驱动 compatible 不变。只读 rmtfs 在设备就绪后启动。参考 [lk2nd 旧版节点匹配逻辑](https://github.com/msm8916-mainline/lk2nd/blob/0.11.0/lk2nd/lk2nd-rproc.c)。
+- GPIO21 默认低时空槽返回 sim-missing，原先高电平可识别贴片卡。保持 GPIO20 不变。插入实体卡后的注册、联网尚待实测。贴片卡曾被拒绝注册，主动全网扫描曾触发固件崩溃，检查脚本不发起扫描。
+- 蓝牙配对与 iAP2 通信已在基线观察到。新增 INPUT_UINPUT 供 AVRCP 使用，媒体按键及重启回连仍需测试。Venus 固件加载问题尚未解决。
+
 ## 目标
 保留现有 OpenStick Debian rootfs、分区表、设备专属 NV 与固件，仅测试 ARM64 内核、模块及设备树。源代码为 gregkh/linux v6.18.71（68322516d3972657bbf338e17fd1dcad276aa2ad），配置基线取自 msm8916-mainline/linux 的 msm8916_defconfig（ea3a5c52f8f62f6464b6cdc06b700f0704f1c04a），经 6.18 的 olddefconfig 重新解析，再验证关键配置。设备树从相同内核的 msm8916-ufi.dtsi 派生；JZ03 V20 已知 Reset GPIO8 低有效 / KEY_F1，红灯 GPIO6、绿灯 GPIO7 高有效。USB 按设备端 peripheral 使用。未取得原有 Linux boot.img、完整运行 DTS、原运行 .config，未知的 SIM GPIO、内存保留和 bootloader 选择码不猜测。
 
