@@ -4,6 +4,8 @@
 
 目标是 MSM8916、512 MiB MTP 的 JZ03。按住 Reset 再上电，LK1ST 初始化时采样 TLMM GPIO8（上拉，低有效），将按下映射到 KEY_HOME，走上游 Fastboot 分支。松开按键正常上电使用上游启动流程。Linux 接管后使用自己的 KEY_F1 配置。这里没有把 Reset 配置为 9008，也没有修改短接线路。
 
+LK1ST / Fastboot 期间由上游 `gpio-leds` 驱动（见 `lk2nd/device/leds.c` 与 `Documentation/dt-bindings.md` 的 GPIO leds 章节）按 DTS 的 `default-state = "on"` 同时点亮红灯 GPIO6 与绿灯 GPIO7（均高有效），作为 bootloader/Fastboot 状态指示；进入 Linux 后由内核 DTS 接管 LED。上游驱动只支持 `on` / `off` / `keep`，不支持闪烁。
+
 - 基于 [LK1ST 23.1](https://github.com/msm8916-mainline/lk2nd/tree/23.1)，目标 lk1st-msm8916，固定选择 xiaoxun,jz03。提交和工具版本写入 build-info.txt。
 - 产物含实验性 MBN、内嵌 DTB、反编译 DTS、ELF 信息、校验结果与 SHA256SUMS。解压后用 `sha256sum -c SHA256SUMS` 校验。脚本检查 1 MiB 分区上限、ARM32 入口 0x8f600000、加载范围、板型及最终装载段中的完整按键 DTB。
 - [qtestsign](https://github.com/msm8916-mainline/qtestsign) 只提供非安全启动开发板的 MBN v3 测试封装，不含厂商签名。Fastboot unlocked 不代表上一级引导器接受该文件。未验证本机 SBL、固件安全启动状态、实际启动、USB 枚举和复位键行为。
