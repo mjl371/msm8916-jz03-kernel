@@ -6,7 +6,7 @@ set -euo pipefail
 BASE=$(cd "$(dirname "$0")/.." && pwd)
 KERNEL=$(realpath "$1")
 OUT=$(realpath -m "$2")
-SIZE=${ROOTFS_MIB:-1024}
+SIZE=${ROOTFS_MIB:-768}
 LABEL=${ROOTFS_PARTLABEL:-rootfs}
 BOOT_MIB=${BOOT_PARTITION_MIB:-64}
 [[ $LABEL =~ ^[a-zA-Z0-9_.-]{1,36}$ ]] || { echo "Invalid ROOTFS_PARTLABEL"; exit 2; }
@@ -16,7 +16,7 @@ mkdir -p "$OUT"
 (cd "$KERNEL"; sha256sum -c SHA256SUMS)
 REL=$(cat "$KERNEL/kernel-release.txt")
 [[ $REL =~ ^[0-9]+\.[0-9]+\.[0-9]+-jz03-4g-b[0-9]+$ ]] || { echo "Expected current JZ03 4G kernel"; exit 2; }
-for opt in BLK_DEV_INITRD RD_GZIP MMC MMC_BLOCK MMC_SDHCI MMC_SDHCI_PLTFM MMC_SDHCI_MSM EXT4_FS EFI_PARTITION DEVTMPFS DEVTMPFS_MOUNT USB_GADGET PINCTRL_MSM8916 REGULATOR_QCOM_SMD_RPM QCOM_CLK_SMD_RPM QCOM_SMD_RPM; do
+for opt in BLK_DEV_INITRD RD_GZIP MMC MMC_BLOCK MMC_SDHCI MMC_SDHCI_PLTFM MMC_SDHCI_MSM EXT4_FS EFI_PARTITION DEVTMPFS DEVTMPFS_MOUNT USB_GADGET NF_TABLES NF_TABLES_INET NF_TABLES_IPV4 NF_TABLES_IPV6 NETFILTER_NETLINK PINCTRL_MSM8916 REGULATOR_QCOM_SMD_RPM QCOM_CLK_SMD_RPM QCOM_SMD_RPM; do
   grep -qx "CONFIG_$opt=y" "$KERNEL/kernel.config"
 done
 ROOT=$(mktemp -d /tmp/jz03-rootfs.XXXXXXXX)
@@ -45,6 +45,21 @@ mount -t proc proc "$ROOT/proc"
 mount -t sysfs -o ro sysfs "$ROOT/sys"
 mount --bind /dev "$ROOT/dev"
 mount --bind /dev/pts "$ROOT/dev/pts"
+# Debian firmware-qcom-soc includes hundreds of MiB from unrelated modern SoCs.
+# Retain APQ8016 family support, Adreno 3xx, and MSM8916 Venus 1.8, plus package
+# copyright/docs. Device-specific modem/WCNSS files remain privately injected.
+mkdir -p "$ROOT/etc/dpkg/dpkg.cfg.d"
+cat > "$ROOT/etc/dpkg/dpkg.cfg.d/90-jz03-firmware" <<'EOF'
+path-exclude=/usr/lib/firmware/qcom/*
+path-include=/usr/lib/firmware/qcom/apq8016
+path-include=/usr/lib/firmware/qcom/apq8016/*
+path-include=/usr/lib/firmware/qcom/msm8916
+path-include=/usr/lib/firmware/qcom/msm8916/*
+path-include=/usr/lib/firmware/qcom/venus-1.8
+path-include=/usr/lib/firmware/qcom/venus-1.8/*
+path-include=/usr/lib/firmware/qcom/a300_*
+path-include=/usr/lib/firmware/qcom/a330_*
+EOF
 chroot "$ROOT" apt-get update
 chroot "$ROOT" env DEBIAN_FRONTEND=noninteractive apt-get install --no-install-recommends -y \
   systemd-sysv udev dbus kmod initramfs-tools e2fsprogs dosfstools ca-certificates \
@@ -52,6 +67,10 @@ chroot "$ROOT" env DEBIAN_FRONTEND=noninteractive apt-get install --no-install-r
   bluez iw wpasupplicant rfkill modemmanager libqmi-utils qrtr-tools rmtfs adbd \
   firmware-qcom-soc usbutils evtest v4l-utils curl sudo
 chroot "$ROOT" apt-get clean
+test -s "$ROOT/usr/lib/firmware/qcom/apq8016/wcnss.mbn"
+test -s "$ROOT/usr/lib/firmware/qcom/venus-1.8/venus.mbn"
+test -s "$ROOT/usr/share/doc/firmware-qcom-soc/copyright"
+du -sh "$ROOT/usr/lib/firmware/qcom"
 # Final installed system uses the user's requested mirror. CI uses the signed
 # official archives above to avoid international runner-to-China failures.
 : > "$ROOT/etc/apt/sources.list"
@@ -105,11 +124,14 @@ fi
 chroot "$ROOT" env DEBIAN_FRONTEND=noninteractive mkinitramfs -c gzip -o "/boot/initrd.img-$REL" "$REL"
 test -s "$ROOT/boot/initrd.img-$REL"
 cp "$ROOT/boot/initrd.img-$REL" "$OUT/initrd.img"
-python3 "$BASE/scripts/make-debian-boot.py" "$KERNEL/Image.gz-dtb" "$OUT/initrd.img" "$UUID" "$OUT/boot.img" --direct-root "$LABEL" --boot-mib "$BOOT_MIB"
-python3 "$BASE/scripts/make-debian-boot.py" "$KERNEL/Image.gz-dtb" "$OUT/initrd.img" "$UUID" "$OUT/boot-initramfs.img" --boot-mib "$BOOT_MIB"
+python3 "$BASE/scripts/make-debian-boot.py" "$KERNEL/Image.gz-dtb" "$OUT/initrd.img" "$UUID" "$OUT/boot-direct.img" --direct-root "$LABEL" --boot-mib "$BOOT_MIB"
+python3 "$BASE/scripts/make-debian-boot.py" "$KERNEL/Image.gz-dtb" "$OUT/initrd.img" "$UUID" "$OUT/boot.img" --boot-mib "$BOOT_MIB"
 # Standalone read-only early boot probe: no rootfs or USB services required.
 bash "$BASE/scripts/build-boot-probe.sh" "$OUT/probe-initrd.img"
 python3 "$BASE/scripts/make-debian-boot.py" "$KERNEL/Image.gz-dtb" "$OUT/probe-initrd.img" "$UUID" "$OUT/boot-probe.img" --probe --boot-mib "$BOOT_MIB"
+# Physical USB serial rescue, tested on b8: read-only rootfs inspection.
+bash "$BASE/scripts/build-boot-rescue.sh" "$OUT/rescue-initrd.img" "$UUID" "$LABEL"
+python3 "$BASE/scripts/make-debian-boot.py" "$KERNEL/Image.gz-dtb" "$OUT/rescue-initrd.img" "$UUID" "$OUT/boot-usb-rescue.img" --probe --boot-mib "$BOOT_MIB"
 chroot "$ROOT" dpkg-query -W -f='${Package}\t${Version}\n' > "$OUT/packages.tsv"
 cp "$KERNEL"/{kernel-release.txt,build-info.txt,kernel.config,msm8916-jz03.dtb,Image.gz-dtb} "$OUT/"
 cp "$BASE/DEBIAN13.md" "$OUT/"

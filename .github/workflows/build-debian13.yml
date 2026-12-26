@@ -13,7 +13,7 @@ on:
       rootfs_mib:
         description: 'Initial ext4 size in MiB (grows to verified root GPT capacity on first boot)'
         required: true
-        default: '1024'
+        default: '768'
         type: string
       rootfs_partlabel:
         description: 'Exact GPT name of existing root partition (not filesystem label)'
@@ -55,7 +55,7 @@ jobs:
           sudo apt-get install -y gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu bc bison flex libssl-dev libelf-dev build-essential git rsync kmod cpio device-tree-compiler xz-utils zstd
       - name: Validate scripts
         run: |
-          for f in scripts/build-kernel.sh scripts/build-debian13.sh scripts/configure-debian13.sh scripts/inject-ssh-key.sh scripts/set-root-password.sh scripts/inject-firmware.sh scripts/build-boot-probe.sh scripts/grow-rootfs.sh scripts/test-ext4-sparse.sh; do bash -n "$f"; done
+          for f in scripts/build-kernel.sh scripts/build-debian13.sh scripts/configure-debian13.sh scripts/inject-ssh-key.sh scripts/set-root-password.sh scripts/inject-firmware.sh scripts/build-boot-probe.sh scripts/grow-rootfs.sh scripts/test-ext4-sparse.sh scripts/build-boot-rescue.sh; do bash -n "$f"; done
           python3 -m py_compile scripts/make-debian-boot.py scripts/ext4-to-sparse.py
           python3 scripts/test-debian-boot.py
       - name: Build kernel
@@ -89,7 +89,7 @@ jobs:
           path: dist-kernel
       - name: Build Debian 13 image with signed packages
         env:
-          ROOTFS_MIB: ${{ inputs.rootfs_mib || '1024' }}
+          ROOTFS_MIB: ${{ inputs.rootfs_mib || '768' }}
           ROOTFS_PARTLABEL: ${{ inputs.rootfs_partlabel || 'rootfs' }}
           BOOT_PARTITION_MIB: ${{ inputs.boot_partition_mib || '64' }}
           SSH_PUBLIC_KEY: ${{ inputs.ssh_public_key || '' }}
@@ -100,10 +100,32 @@ jobs:
             bash -ec 'apt-get update && apt-get install --no-install-recommends -y debootstrap debian-archive-keyring ca-certificates e2fsprogs zstd python3 openssh-client util-linux android-sdk-libsparse-utils busybox-static cpio && bash scripts/test-ext4-sparse.sh && bash scripts/build-debian13.sh /work/dist-kernel /work/dist-debian13'
       - name: Verify delivered file digests
         run: cd dist-debian13 && sha256sum -c SHA256SUMS
+      - name: Split Fastboot and optional raw image downloads
+        run: |
+          mkdir dist-fastboot dist-raw
+          for f in dist-debian13/*; do
+            case "${f##*/}" in
+              SHA256SUMS) ;;
+              rootfs.sparse.img) cp "$f" dist-fastboot/ ;;
+              rootfs.ext4.img.zst|Image.gz-dtb|initrd.img|probe-initrd.img|rescue-initrd.img) cp "$f" dist-raw/ ;;
+              *) cp "$f" dist-fastboot/; cp "$f" dist-raw/ ;;
+            esac
+          done
+          for d in dist-fastboot dist-raw; do
+            (cd "$d" && find . -maxdepth 1 -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS && sha256sum -c SHA256SUMS)
+          done
+          du -sh dist-fastboot dist-raw
       - uses: actions/upload-artifact@v7
         with:
           name: jz03-debian13-arm64-4g-debug-b${{ github.run_number }}
-          path: dist-debian13/
+          path: dist-fastboot/
+          compression-level: 6
+          if-no-files-found: error
+          retention-days: 30
+      - uses: actions/upload-artifact@v7
+        with:
+          name: jz03-debian13-arm64-4g-raw-b${{ github.run_number }}
+          path: dist-raw/
           compression-level: 0
           if-no-files-found: error
           retention-days: 30
