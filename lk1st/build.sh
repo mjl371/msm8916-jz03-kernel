@@ -16,6 +16,9 @@ fetch() {
 fetch lk2nd "$lk"
 fetch qtestsign "$qt"
 cd "$tmp/lk2nd"
+git apply --check "$here/0001-batch-sparse-fill.patch"
+git apply "$here/0001-batch-sparse-fill.patch"
+python3 "$here/test-sparse-fill.py" "$tmp/lk2nd" | tee "$out/sparse-fill-test.txt"
 cp "$here/msm8916-jz03.dts" lk2nd/device/dts/msm8916/
 make -j"$(nproc)" TOOLCHAIN_PREFIX=arm-none-eabi- lk1st-msm8916 \
   LK2ND_BUNDLE_DTB=msm8916-jz03.dtb LK2ND_COMPATIBLE=xiaoxun,jz03
@@ -27,10 +30,11 @@ python3 "$tmp/qtestsign/qtestsign.py" aboot "$b/emmc_appsboot.mbn" -v3 -o "$img"
 arm-none-eabi-readelf -hl "$img" > "$out/elf.txt"
 cat "$out/elf.txt"
 python3 "$here/verify.py" "$img" "$out/jz03.dtb" | tee "$out/check.txt"
-cp "$here"/{README.md,msm8916-jz03.dts,verify.py,build.sh} "$out/"
+cp "$here"/{README.md,msm8916-jz03.dts,verify.py,build.sh,0001-batch-sparse-fill.patch,test-sparse-fill.py} "$out/"
 {
   echo "LK1ST 23.1 $lk"
   echo "qtestsign $qt MBN v3 development packaging only"
+  echo "JZ03 local FILL batching patch: $(sha256sum "$here/0001-batch-sparse-fill.patch" | cut -d' ' -f1)"
   echo "builder $(git -C "$here" rev-parse HEAD)"
   arm-none-eabi-gcc --version | head -1
   date -u

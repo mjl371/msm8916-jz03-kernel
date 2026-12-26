@@ -1,0 +1,13 @@
+[Unit]
+Description=Expand generated JZ03 ext4 root within its existing GPT partition
+After=local-fs.target systemd-udev-trigger.service
+ConditionPathExists=!/var/lib/jz03/rootfs-grown
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/jz03-grow-rootfs
+TimeoutStartSec=180
+
+[Install]
+WantedBy=multi-user.target
+

@@ -1,0 +1,209 @@
+diff --git a/app/aboot/aboot.c b/app/aboot/aboot.c
+--- a/app/aboot/aboot.c
++++ b/app/aboot/aboot.c
+@@ -4087,14 +4087,12 @@
+ 	uint64_t chunk_data_sz;
+ 	uint32_t *fill_buf = NULL;
+ 	uint32_t fill_val;
+-	uint32_t blk_sz_actual = 0;
+ 	sparse_header_t *sparse_header;
+ 	chunk_header_t *chunk_header;
+ 	uint32_t total_blocks = 0;
+ 	unsigned long long ptn = 0;
+ 	unsigned long long size = 0;
+ 	int index = INVALID_PTN;
+-	uint32_t i;
+ 	uint8_t lun = 0;
+ 	/*End of the sparse image address*/
+ 	uintptr_t data_end = (uintptr_t)data + sz;
+@@ -4111,7 +4109,7 @@
+ 	lun = partition_get_lun(index);
+ 	mmc_set_lun(lun);
+ 
+-	if (sz < sizeof(sparse_header_t)) {
++	if (sz < sizeof(sparse_header_t) || data_end < (uintptr_t)data) {
+ 		fastboot_fail("size too low");
+ 		return;
+ 	}
+@@ -4160,14 +4158,13 @@
+ 			fastboot_fail("size too large");
+ 			return;
+ 		}
+-		/* Read and skip over chunk header */
++		/* Check the complete header before reading or advancing the pointer. */
++		if ((uintptr_t)data > data_end || data_end - (uintptr_t)data < sizeof(chunk_header_t)) {
++			fastboot_fail("buffer overreads occured due to invalid sparse header");
++			return;
++		}
+ 		chunk_header = (chunk_header_t *) data;
+ 		data += sizeof(chunk_header_t);
+-
+-		if (data_end < (uintptr_t)data) {
+-			fastboot_fail("buffer overreads occured due to invalid sparse header");
+-			return;
+-		}
+ 
+ 		dprintf (SPEW, "=== Chunk Header ===\n");
+ 		dprintf (SPEW, "chunk_type: 0x%x\n", chunk_header->chunk_type);
+@@ -4185,7 +4182,10 @@
+ 		/* Make sure that the chunk size calculated from sparse image does not
+ 		 * exceed partition size
+ 		 */
+-		if ((uint64_t)total_blocks * (uint64_t)sparse_header->blk_sz + chunk_data_sz > size)
++		if (total_blocks > sparse_header->total_blks ||
++		    chunk_header->chunk_sz > sparse_header->total_blks - total_blocks ||
++		    (uint64_t)total_blocks * sparse_header->blk_sz > size ||
++		    chunk_data_sz > size - (uint64_t)total_blocks * sparse_header->blk_sz)
+ 		{
+ 			fastboot_fail("Chunk data size exceeds partition size");
+ 			return;
+@@ -4224,73 +4224,75 @@
+ 			data += (uint32_t)chunk_data_sz;
+ 			break;
+ 
+-			case CHUNK_TYPE_FILL:
+-			if(chunk_header->total_sz != (sparse_header->chunk_hdr_sz +
+-											sizeof(uint32_t)))
+-			{
+-				fastboot_fail("Bogus chunk size for chunk type FILL");
+-				return;
+-			}
+-
+-			blk_sz_actual = ROUNDUP(sparse_header->blk_sz, CACHE_LINE);
+-			/* Integer overflow detected */
+-			if (blk_sz_actual < sparse_header->blk_sz)
+-			{
+-				fastboot_fail("Invalid block size");
+-				return;
+-			}
+-
+-			fill_buf = (uint32_t *)memalign(CACHE_LINE, blk_sz_actual);
+-			if (!fill_buf)
+-			{
+-				fastboot_fail("Malloc failed for: CHUNK_TYPE_FILL");
+-				return;
+-			}
+-
+-			if (data_end < (uintptr_t)data + sizeof(uint32_t)) {
+-				fastboot_fail("buffer overreads occured due to invalid sparse header");
++			case CHUNK_TYPE_FILL: {
++				const uint32_t fill_limit = 1024 * 1024;
++				uint32_t fill_bytes, write_bytes, i;
++				uint32_t device_block_size = mmc_get_device_blocksize();
++				uint64_t offset = (uint64_t)total_blocks * sparse_header->blk_sz;
++				uint64_t remaining = chunk_data_sz;
++
++				if (chunk_header->total_sz != sizeof(chunk_header_t) + sizeof(fill_val)) {
++					fastboot_fail("Bogus chunk size for chunk type FILL");
++					return;
++				}
++				if ((uintptr_t)data > data_end || data_end - (uintptr_t)data < sizeof(fill_val)) {
++					fastboot_fail("buffer overreads occured due to invalid sparse header");
++					return;
++				}
++				/* Reject sector-unaligned lengths: mmc_write would otherwise round up. */
++				if (!device_block_size || device_block_size > fill_limit ||
++				    device_block_size % sizeof(fill_val) ||
++				    sparse_header->blk_sz % device_block_size ||
++				    ptn % device_block_size ||
++				    offset > (uint64_t)-1 - ptn ||
++				    remaining > (uint64_t)-1 - ptn - offset) {
++					fastboot_fail("Invalid FILL alignment or address");
++					return;
++				}
++				memcpy(&fill_val, data, sizeof(fill_val));
++				data = (char *)data + sizeof(fill_val);
++				if (!remaining)
++					break;
++
++				/* One aligned buffer reused for large multi-sector transfers.
++				 * Back off on allocation failure to the hardware sector size.
++				 * A sparse block larger than 1 MiB is split without crossing
++				 * physical sectors. Preserve FILL semantics, even for zeros.
++				 */
++				fill_bytes = remaining > fill_limit ? fill_limit : (uint32_t)remaining;
++				fill_bytes -= fill_bytes % device_block_size;
++				for (;;) {
++					fill_buf = (uint32_t *)memalign(CACHE_LINE, ROUNDUP(fill_bytes, CACHE_LINE));
++					if (fill_buf)
++						break;
++					if (fill_bytes == device_block_size) {
++						fastboot_fail("Malloc failed for: CHUNK_TYPE_FILL");
++						return;
++					}
++					fill_bytes = (fill_bytes / 2 / device_block_size) * device_block_size;
++					if (!fill_bytes)
++						fill_bytes = device_block_size;
++				}
++				for (i = 0; i < fill_bytes / sizeof(fill_val); i++)
++					fill_buf[i] = fill_val;
++				dprintf(INFO, "Sparse FILL: %llu bytes in %u-byte batches\n",
++					(unsigned long long)remaining, fill_bytes);
++				while (remaining) {
++					write_bytes = remaining > fill_bytes ? fill_bytes : (uint32_t)remaining;
++					/* The complete chunk was checked above; still guard each write. */
++					if (offset > size || write_bytes > size - offset ||
++					    mmc_write(ptn + offset, write_bytes, fill_buf)) {
++						free(fill_buf);
++						fastboot_fail("FILL write failure or partition boundary");
++						return;
++					}
++					offset += write_bytes;
++					remaining -= write_bytes;
++				}
+ 				free(fill_buf);
+-				return;
+-			}
+-			fill_val = *(uint32_t *)data;
+-			data = (char *) data + sizeof(uint32_t);
+-
+-			for (i = 0; i < (sparse_header->blk_sz / sizeof(fill_val)); i++)
+-			{
+-				fill_buf[i] = fill_val;
+-			}
+-
+-			if(total_blocks > (UINT_MAX - chunk_header->chunk_sz))
+-			{
+-				fastboot_fail("bogus size for chunk FILL type");
+-				free(fill_buf);
+-				return;
+-			}
+-
+-			for (i = 0; i < chunk_header->chunk_sz; i++)
+-			{
+-				/* Make sure that the data written to partition does not exceed partition size */
+-				if ((uint64_t)total_blocks * (uint64_t)sparse_header->blk_sz + sparse_header->blk_sz > size)
+-				{
+-					fastboot_fail("Chunk data size for fill type exceeds partition size");
+-					free(fill_buf);
+-					return;
+-				}
+-
+-				if(mmc_write(ptn + ((uint64_t)total_blocks*sparse_header->blk_sz),
+-							sparse_header->blk_sz,
+-							fill_buf))
+-				{
+-					fastboot_fail("flash write failure");
+-					free(fill_buf);
+-					return;
+-				}
+-
+-				total_blocks++;
+-			}
+-
+-			free(fill_buf);
+-			break;
++				total_blocks += chunk_header->chunk_sz;
++				break;
++			}
+ 
+ 			case CHUNK_TYPE_DONT_CARE:
+ 			if(total_blocks > (UINT_MAX - chunk_header->chunk_sz)) {
+@@ -4335,6 +4337,7 @@
+ 	if(total_blocks != sparse_header->total_blks)
+ 	{
+ 		fastboot_fail("sparse image write failure");
++		return;
+ 	}
+ 
+ 	fastboot_okay("");

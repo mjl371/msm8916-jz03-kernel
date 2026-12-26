@@ -6,7 +6,7 @@ set -euo pipefail
 BASE=$(cd "$(dirname "$0")/.." && pwd)
 KERNEL=$(realpath "$1")
 OUT=$(realpath -m "$2")
-SIZE=${ROOTFS_MIB:-3373}
+SIZE=${ROOTFS_MIB:-1024}
 LABEL=${ROOTFS_PARTLABEL:-rootfs}
 BOOT_MIB=${BOOT_PARTITION_MIB:-64}
 [[ $LABEL =~ ^[a-zA-Z0-9_.-]{1,36}$ ]] || { echo "Invalid ROOTFS_PARTLABEL"; exit 2; }
@@ -86,6 +86,12 @@ printf 'RESUME=none\n' > "$ROOT/etc/initramfs-tools/conf.d/resume"
 # Only the new kernel's modules are staged, and root disk drivers are built in.
 chroot "$ROOT" depmod -a "$REL"
 bash "$BASE/scripts/configure-debian13.sh" "$ROOT"
+# Grow the generated mounted root on first boot; no partition table changes.
+install -m0755 "$BASE/scripts/grow-rootfs.sh" "$ROOT/usr/local/sbin/jz03-grow-rootfs"
+install -m0644 "$BASE/scripts/jz03-grow-rootfs.service" "$ROOT/etc/systemd/system/jz03-grow-rootfs.service"
+printf '%s\n%s\n%s\n' "$LABEL" "$UUID" "$((SIZE*1024*1024))" > "$ROOT/etc/jz03-rootfs-grow.conf"
+chroot "$ROOT" /usr/bin/systemctl --root=/ enable jz03-grow-rootfs.service
+chroot "$ROOT" /usr/bin/systemctl --root=/ is-enabled jz03-grow-rootfs.service
 # Lock root in the public artifact. Provision a password privately offline or using USB ADB.
 chroot "$ROOT" passwd -l root
 test -x "$ROOT/usr/lib/android-sdk/platform-tools/adbd"
@@ -107,7 +113,7 @@ python3 "$BASE/scripts/make-debian-boot.py" "$KERNEL/Image.gz-dtb" "$OUT/probe-i
 chroot "$ROOT" dpkg-query -W -f='${Package}\t${Version}\n' > "$OUT/packages.tsv"
 cp "$KERNEL"/{kernel-release.txt,build-info.txt,kernel.config,msm8916-jz03.dtb,Image.gz-dtb} "$OUT/"
 cp "$BASE/DEBIAN13.md" "$OUT/"
-cp "$BASE/scripts/inject-ssh-key.sh" "$BASE/scripts/set-root-password.sh" "$BASE/scripts/make-debian-boot.py" "$BASE/scripts/inject-firmware.sh" "$OUT/"
+cp "$BASE/scripts/inject-ssh-key.sh" "$BASE/scripts/set-root-password.sh" "$BASE/scripts/make-debian-boot.py" "$BASE/scripts/inject-firmware.sh" "$BASE/scripts/ext4-to-sparse.py" "$OUT/"
 printf 'rootfs_uuid=%s\nrootfs_bytes=%s\nrootfs_partition_label=%s\nboot_partition_max_bytes=%s\nkernel=%s\n' "$UUID" "$((SIZE*1024*1024))" "$LABEL" "$((BOOT_MIB*1024*1024))" "$REL" > "$OUT/image-info.txt"
 # Never ship cloned machine identity, host keys, resolver state or CI metadata.
 rm -f "$ROOT/usr/sbin/policy-rc.d" "$ROOT/etc/ssh/ssh_host_"* "$ROOT/var/lib/dbus/machine-id" "$ROOT/var/lib/systemd/random-seed"
@@ -120,7 +126,7 @@ for m in dev/pts dev sys proc; do umount "$ROOT/$m"; done
 du -sh "$ROOT"
 IMG="$OUT/rootfs.ext4.img"
 truncate -s "${SIZE}M" "$IMG"
-mkfs.ext4 -F -m 1 -L jz03-rootfs -U "$UUID" -d "$ROOT" "$IMG"
+mkfs.ext4 -F -b 4096 -E lazy_itable_init=0,lazy_journal_init=0 -m 1 -L jz03-rootfs -U "$UUID" -d "$ROOT" "$IMG"
 e2fsck -fn "$IMG"
 test "$(blkid -p -s UUID -o value "$IMG")" = "$UUID"
 debugfs -R "stat /boot/initrd.img-$REL" "$IMG"
@@ -128,10 +134,14 @@ debugfs -R "cat /etc/apt/sources.list.d/debian.sources" "$IMG" | grep -q 'mirror
 debugfs -R "stat /sbin/init" "$IMG"
 # Android sparse is directly usable with fastboot, while the raw compressed copy
 # is retained for Linux/WSL, password injection and recovery tools.
-img2simg "$IMG" "$OUT/rootfs.sparse.img" 4096
+python3 "$BASE/scripts/ext4-to-sparse.py" "$IMG" "$OUT/rootfs.sparse.img"
 simg2img "$OUT/rootfs.sparse.img" "$ROOT/roundtrip.ext4"
-cmp "$IMG" "$ROOT/roundtrip.ext4"
+e2fsck -fn "$ROOT/roundtrip.ext4"
+python3 "$BASE/scripts/ext4-to-sparse.py" "$IMG" "$OUT/rootfs.sparse.img" --verify "$ROOT/roundtrip.ext4"
+# Verify the image even when DONT_CARE leaves nonzero stale free blocks on eMMC.
+e2fsck -fn "$ROOT/roundtrip.ext4"
 rm "$ROOT/roundtrip.ext4"
 zstd -T0 -10 --rm "$IMG"
 (cd "$OUT"; find . -maxdepth 1 -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS)
 echo "Debian 13 ARM64 4G image built and filesystem verified. Hardware not tested."
+
