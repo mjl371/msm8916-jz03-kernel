@@ -18,7 +18,7 @@ fetch qtestsign "$qt"
 cd "$tmp/lk2nd"
 cp "$here/msm8916-jz03.dts" lk2nd/device/dts/msm8916/
 make -j"$(nproc)" TOOLCHAIN_PREFIX=arm-none-eabi- lk1st-msm8916 \
-  LK2ND_BUNDLE_DTB=msm8916/msm8916-jz03.dtb LK2ND_COMPATIBLE=xiaoxun,jz03
+  LK2ND_BUNDLE_DTB=msm8916-jz03.dtb LK2ND_COMPATIBLE=xiaoxun,jz03
 b=build-lk1st-msm8916
 cp "$b/lk2nd/device/dts/msm8916/msm8916-jz03.dtb" "$out/jz03.dtb"
 dtc -I dtb -O dts "$out/jz03.dtb" -o "$out/compiled.dts"
