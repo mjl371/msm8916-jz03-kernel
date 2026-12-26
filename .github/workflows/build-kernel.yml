@@ -16,7 +16,14 @@ concurrency:
   cancel-in-progress: true
 jobs:
   build:
-    name: ARM64 JZ03 candidate
+    name: ARM64 JZ03 ${{ matrix.variant }}
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [4g, nomodem]
+    env:
+      VARIANT: ${{ matrix.variant }}
+      BUILD_NUMBER: ${{ github.run_number }}
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
@@ -48,12 +55,14 @@ jobs:
           bash scripts/build-kernel.sh 2>&1 | tee build.log
       - name: Read actual kernel release
         id: version
-        run: echo "release=$(cat dist/kernel-release.txt)" >> "$GITHUB_OUTPUT"
+        run: |
+          release=$(cat dist/kernel-release.txt)
+          echo "release=${release/-jz03-/-}" >> "$GITHUB_OUTPUT"
       - name: Upload compiled artifacts
         if: success()
         uses: actions/upload-artifact@v4
         with:
-          name: jz03-linux-${{ steps.version.outputs.release }}-experimental
+          name: jz03-linux-${{ steps.version.outputs.release }}
           path: dist/
           if-no-files-found: error
           retention-days: 30
@@ -61,7 +70,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: jz03-7.4-build-diagnostics
+          name: jz03-7.4-build-diagnostics-${{ matrix.variant }}-b${{ github.run_number }}
           path: |
             build.log
             dist/kernel.config

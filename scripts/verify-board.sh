@@ -14,6 +14,24 @@ test "$(get "$usb/ulpi/phy" extcon)" = "$id"
 test "$(fdtget "$dt" "$usb" dr_mode)" = peripheral
 test "$(get /leds/dualsim-switch gpios)" = "$tlmm 15 0"
 test "$(fdtget "$dt" /leds/dualsim-switch default-state)" = off
+test "$(fdtget "$dt" /soc@0/remoteproc@a204000 status)" = okay
+soc_nodes=$(fdtget -l "$dt" /soc@0)
+regions=$(fdtget -l "$dt" /reserved-memory)
+grep -Eq '^wcnss(@|$)' <<< "$regions"
+grep -Eq '^venus(@|$)' <<< "$regions"
+case ${2:-4g} in
+  nomodem)
+    if grep -Eq '@4080000$' <<< "$soc_nodes" ||
+       grep -Eq '^(mpss|mba)(@|$)' <<< "$regions"; then
+      echo "MSS or modem reservations still present" >&2
+      exit 1
+    fi
+    test "$(fdtget "$dt" /soc@0/dma-controller@4044000 status)" = disabled
+    echo "Verified USB, WCNSS and absence of MSS, MPSS and MBA"
+    exit 0 ;;
+  4g) ;;
+  *) exit 2 ;;
+esac
 test "$(fdtget "$dt" "$modem" compatible)" = qcom,msm8916-mss-pil
 test "$(fdtget "$dt" "$modem" status)" = okay
 test "$(get "$modem/mpss" memory-region)" = "$(get /reserved-memory/mpss@86800000 phandle)"

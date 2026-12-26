@@ -2,6 +2,9 @@
 # Read-only: identify failure stage without modifying SIM selection, modem or bootloader.
 set -u
 echo '=== kernel ==='; uname -r
+case "$(uname -r)" in
+  *-jz03-nomodem-b*) echo "nomodem build: no MSS, QMI or SIM expected"; exit 0 ;;
+esac
 echo '=== modem DT status (bootloader may disable MSS) ==='
 find /sys/firmware/devicetree/base -type d \( -name 'remoteproc@4080000' -o -name 'modem@4080000' \) | while IFS= read -r p; do
   printf '%s: ' "$p"; if [ -r "$p/status" ]; then tr -d '\000' < "$p/status"; else printf 'okay (no status property)'; fi; echo

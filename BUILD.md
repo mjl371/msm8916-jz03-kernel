@@ -2,11 +2,11 @@
 
 ## JZ03 V20 升级与复用
 
-实机基线为 6.18.71 的手工修正版。新构建使用 jz03-v2 版本后缀，避免覆盖旧模块。每次换内核需重新验证，7.4 的固定内存布局尚未实机验证。
+6.18.71 和 7.4.0 的前一版已在 JZ03 V20 启动。新构建按 4g 和 nomodem 分包，内核后缀为 -jz03-<版本类型>-b<流水号>。nomodem 在编译时移除 MSS 和 MPSS、MBA 预留区，保留 WCNSS。下文基带、SIM 与蜂窝检查仅适用于 4g。两版均需单独测试。
 
 1. 更新 scripts/build-kernel.sh 的 KVER、EXPECTED、源码仓库，产物名自动读取 kernel-release.txt。保留 dts、configs 和 scripts。构建脚本只在专用源码工作树修改 msm8916.dtsi，不要用该工作树构建其他板型。verify-board.sh 校验最终 DTB。若上游节点改变，先核对绑定再更新检查。
 2. 在目标 Debian 核对 SHA256SUMS，按下文安装同版本模块，把 kernel.config 复制到 /boot/config-<kernelrelease>，用 mkinitramfs -c gzip -o initrd.img <kernelrelease> 生成新 ramdisk。用正常启动的原机 Debian boot 作模板，打包时传入 --ramdisk initrd.img。不要复用其他版本的 initramfs。
-3. 仅针对已有 Mobian USB、NetworkManager 的 USB 共享连接、adbd 和只读 rmtfs 的 OpenStick Debian，在首次升级时执行 sudo sh setup-debian.sh。已安装旧版 618-modules.conf 的设备也要执行一次，以取消版本硬编码。脚本覆盖同名的两个 systemd drop-in 和 95-jz03-usb0.conf，启用 USB 和 rmtfs 自启动，禁用 zramswap 自启动，创建 /etc/wbd-autostart.off。不会安装固件、改写 NV、重启或刷机。已有自定义配置请先备份。保留内核 ZRAM 能力。
+3. 仅针对已有 Mobian USB、NetworkManager 的 USB 共享连接、adbd 和只读 rmtfs 的 OpenStick Debian，在首次升级时执行 sudo sh setup-debian.sh。已安装旧版 618-modules.conf 的设备也要执行一次，让 USB 预加载独立于基带节点。脚本覆盖同名的两个 systemd drop-in 和 95-jz03-usb0.conf，启用 USB 和 rmtfs 自启动，禁用 zramswap 自启动，创建 /etc/wbd-autostart.off。不会安装固件、改写 NV、重启或刷机。已有自定义配置请先备份。保留内核 ZRAM 能力。
 4. 通过 fastboot boot 临时验证。检查 RNDIS、ADB、蓝牙和 sh check-cellular.sh。安装 WinXPlay 的设备可用 wbd-mode.sh video 或 wbd-mode.sh net 切换。显示模式会占用控制器，切换前保留 Wi-Fi 管理。
 
 ### 已验证的板级差异和限制
@@ -69,14 +69,14 @@ repack-boot.py 仅支持无签名、无独立 DT/second、标准 v0、gzip 单 F
 
 依次确认系统启动、eMMC/rootfs；LED 与 Reset 按键；UDC 枚举与 high-speed；单独 RNDIS，再单独 Mass Storage，最后尝试复合 gadget；WCN36XX、BT HCI 与 RFCOMM、iPhone 配对/重连；ModemManager/4G；/dev/video* 与实际解码。保留日志；公开前去除设备地址、IMEI、序列号、Wi-Fi 凭据等。发现异常先回旧内核。
 
-本地编译：Ubuntu 24.04/Debian 构建机安装 gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu bc bison flex libssl-dev libelf-dev build-essential git rsync kmod cpio device-tree-compiler xz-utils zstd 后执行 bash scripts/build-kernel.sh。
+本地编译：Ubuntu 24.04/Debian 构建机安装 gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu bc bison flex libssl-dev libelf-dev build-essential git rsync kmod cpio device-tree-compiler xz-utils zstd 后执行 VARIANT=4g BUILD_NUMBER=128 DIST_DIR="$PWD/dist/4g-b128" bash scripts/build-kernel.sh。另一版将两处 4g 换成 nomodem，输出目录必须为空。
 
 GPL-2.0-only：内核、设备树与配置源见固定上游和本仓库。
 
 ## 7.4 额外适配：实体 SIM 优先
 
 - 两份原厂 FDT 均确认按键 GPIO8 低有效 KEY_F1、15 ms 消抖；GPIO6/7 红绿灯高有效。旧运行 DTB 是其他机型，GPIO37、20/22 不适用于 JZ03。
-- 7.4 保留 MPSS 0x86800000/85MiB、WCNSS 0x8df00000/6MiB、Venus 0x8e500000/5MiB、MBA 0x8ea00000/1MiB（来源是用户当前可启动 Debian 的原始 boot FDT；原厂 Android 旧 layout 不直接覆盖）。显式启用 MSS、BAM DMUX、QRTR/SMD、RPMSG WWAN，编译检查对应模块。
+- 7.4 的 4g 版保留 MPSS 0x86800000/85MiB、WCNSS 0x8df00000/6MiB、Venus 0x8e500000/5MiB、MBA 0x8ea00000/1MiB（来源是用户当前可启动 Debian 的原始 boot FDT；原厂 Android 旧 layout 不直接覆盖）。显式启用 MSS、BAM DMUX、QRTR/SMD、RPMSG WWAN，编译检查对应模块。
 - MSS 驱动默认请求 mba.mbn 和 modem.mdt，WCNSS 请求 wcnss.mdt。优先使用从用户自己的 JZ03 原厂 modem 固件提取的原始文件；保留现有分区、NV 校准和厂商签名，绝不把其他型号的 modem 固件当作已验证匹配。rmtfs 读写校准数据依赖正确的原机分区布局，未经核对不要改变或替换校准区。
 - 先执行 sudo sh check-cellular.sh：MSS status/remoteproc state -> firmware load -> QRTR 服务/QMI -> SIM -> registration -> data connection。不要把有 wwan0 当作已经有蜂窝联网。该脚本只读，不启用/改变蜂窝设置。
 - 用户当前 Debian boot 的 ARM64 gzip + 单追加 DTB、v0 2048 page、kernel load 0x80080000、ramdisk 0x82000000、tags 0x81e00000。原 ramdisk 含旧内核模块，必须新生成匹配内核 initramfs，或在确认根盘驱动和文件系统内置后用临时无 ramdisk 镜像作独立测试。用户的完整 boot 和配置不提交到公开仓库。
