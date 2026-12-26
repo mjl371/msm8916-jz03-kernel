@@ -13,7 +13,17 @@ on:
       rootfs_mib:
         description: 'Uncompressed ext4 size in MiB (verify actual partition capacity)'
         required: true
-        default: '1536'
+        default: '3373'
+        type: string
+      rootfs_partlabel:
+        description: 'Exact GPT name of existing root partition (not filesystem label)'
+        required: true
+        default: 'rootfs'
+        type: string
+      boot_partition_mib:
+        description: 'Actual boot partition size in MiB'
+        required: true
+        default: '64'
         type: string
       ssh_public_key:
         description: 'Optional SSH public key (never a private key or password)'
@@ -45,8 +55,9 @@ jobs:
           sudo apt-get install -y gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu bc bison flex libssl-dev libelf-dev build-essential git rsync kmod cpio device-tree-compiler xz-utils zstd
       - name: Validate scripts
         run: |
-          for f in scripts/build-kernel.sh scripts/build-debian13.sh scripts/configure-debian13.sh scripts/inject-ssh-key.sh scripts/set-root-password.sh; do bash -n "$f"; done
+          for f in scripts/build-kernel.sh scripts/build-debian13.sh scripts/configure-debian13.sh scripts/inject-ssh-key.sh scripts/set-root-password.sh scripts/inject-firmware.sh scripts/build-boot-probe.sh; do bash -n "$f"; done
           python3 -m py_compile scripts/make-debian-boot.py
+          python3 scripts/test-debian-boot.py
       - name: Build kernel
         env:
           KVER: 7.4
@@ -78,18 +89,20 @@ jobs:
           path: dist-kernel
       - name: Build Debian 13 image with signed packages
         env:
-          ROOTFS_MIB: ${{ inputs.rootfs_mib || '1536' }}
+          ROOTFS_MIB: ${{ inputs.rootfs_mib || '3373' }}
+          ROOTFS_PARTLABEL: ${{ inputs.rootfs_partlabel || 'rootfs' }}
+          BOOT_PARTITION_MIB: ${{ inputs.boot_partition_mib || '64' }}
           SSH_PUBLIC_KEY: ${{ inputs.ssh_public_key || '' }}
         run: |
           docker run --rm --privileged \
-            -e ROOTFS_MIB -e SSH_PUBLIC_KEY \
+            -e ROOTFS_MIB -e ROOTFS_PARTLABEL -e BOOT_PARTITION_MIB -e SSH_PUBLIC_KEY \
             -v "$PWD:/work" -w /work debian:trixie \
-            bash -ec 'apt-get update && apt-get install --no-install-recommends -y debootstrap debian-archive-keyring ca-certificates e2fsprogs zstd python3 openssh-client util-linux && bash scripts/build-debian13.sh /work/dist-kernel /work/dist-debian13'
+            bash -ec 'apt-get update && apt-get install --no-install-recommends -y debootstrap debian-archive-keyring ca-certificates e2fsprogs zstd python3 openssh-client util-linux android-sdk-libsparse-utils busybox-static cpio && bash scripts/build-debian13.sh /work/dist-kernel /work/dist-debian13'
       - name: Verify delivered file digests
         run: cd dist-debian13 && sha256sum -c SHA256SUMS
       - uses: actions/upload-artifact@v7
         with:
-          name: jz03-debian13-arm64-4g-debug
+          name: jz03-debian13-arm64-4g-debug-b${{ github.run_number }}
           path: dist-debian13/
           compression-level: 0
           if-no-files-found: error

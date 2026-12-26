@@ -6,14 +6,17 @@ set -euo pipefail
 BASE=$(cd "$(dirname "$0")/.." && pwd)
 KERNEL=$(realpath "$1")
 OUT=$(realpath -m "$2")
-SIZE=${ROOTFS_MIB:-1536}
-[[ $SIZE =~ ^[0-9]+$ ]] && (( SIZE >= 768 && SIZE <= 8192 )) || { echo "ROOTFS_MIB must be 768..8192"; exit 2; }
+SIZE=${ROOTFS_MIB:-3373}
+LABEL=${ROOTFS_PARTLABEL:-rootfs}
+BOOT_MIB=${BOOT_PARTITION_MIB:-64}
+[[ $LABEL =~ ^[a-zA-Z0-9_.-]{1,36}$ ]] || { echo "Invalid ROOTFS_PARTLABEL"; exit 2; }
+[[ $SIZE =~ ^[0-9]+$ ]] && (( SIZE >= 768 && SIZE <= 3373 )) || { echo "ROOTFS_MIB must be 768..3373 (confirmed target GPT rootfs: 3537878528 bytes)"; exit 2; }
 mkdir -p "$OUT"
 [[ -z $(find "$OUT" -mindepth 1 -print -quit) ]] || { echo "Output must be empty"; exit 2; }
 (cd "$KERNEL"; sha256sum -c SHA256SUMS)
 REL=$(cat "$KERNEL/kernel-release.txt")
 [[ $REL =~ ^[0-9]+\.[0-9]+\.[0-9]+-jz03-4g-b[0-9]+$ ]] || { echo "Expected current JZ03 4G kernel"; exit 2; }
-for opt in BLK_DEV_INITRD RD_GZIP MMC MMC_BLOCK MMC_SDHCI_MSM EXT4_FS EFI_PARTITION DEVTMPFS USB_GADGET; do
+for opt in BLK_DEV_INITRD RD_GZIP MMC MMC_BLOCK MMC_SDHCI MMC_SDHCI_PLTFM MMC_SDHCI_MSM EXT4_FS EFI_PARTITION DEVTMPFS DEVTMPFS_MOUNT USB_GADGET PINCTRL_MSM8916 REGULATOR_QCOM_SMD_RPM QCOM_CLK_SMD_RPM QCOM_SMD_RPM; do
   grep -qx "CONFIG_$opt=y" "$KERNEL/kernel.config"
 done
 ROOT=$(mktemp -d /tmp/jz03-rootfs.XXXXXXXX)
@@ -78,7 +81,7 @@ cp "$KERNEL/Image.gz" "$ROOT/boot/vmlinuz-$REL"
 cp "$KERNEL/msm8916-jz03.dtb" "$ROOT/boot/"
 install -m0755 "$KERNEL/check-device.sh" "$ROOT/usr/local/sbin/check-device"
 install -m0755 "$KERNEL/check-cellular.sh" "$ROOT/usr/local/sbin/check-cellular"
-printf 'MODULES=most\nCOMPRESS=gzip\n' > "$ROOT/etc/initramfs-tools/conf.d/jz03"
+printf 'MODULES=list\nCOMPRESS=gzip\n' > "$ROOT/etc/initramfs-tools/conf.d/jz03"
 printf 'RESUME=none\n' > "$ROOT/etc/initramfs-tools/conf.d/resume"
 # Only the new kernel's modules are staged, and root disk drivers are built in.
 chroot "$ROOT" depmod -a "$REL"
@@ -96,12 +99,16 @@ fi
 chroot "$ROOT" env DEBIAN_FRONTEND=noninteractive mkinitramfs -c gzip -o "/boot/initrd.img-$REL" "$REL"
 test -s "$ROOT/boot/initrd.img-$REL"
 cp "$ROOT/boot/initrd.img-$REL" "$OUT/initrd.img"
-python3 "$BASE/scripts/make-debian-boot.py" "$KERNEL/Image.gz-dtb" "$OUT/initrd.img" "$UUID" "$OUT/boot.img"
+python3 "$BASE/scripts/make-debian-boot.py" "$KERNEL/Image.gz-dtb" "$OUT/initrd.img" "$UUID" "$OUT/boot.img" --direct-root "$LABEL" --boot-mib "$BOOT_MIB"
+python3 "$BASE/scripts/make-debian-boot.py" "$KERNEL/Image.gz-dtb" "$OUT/initrd.img" "$UUID" "$OUT/boot-initramfs.img" --boot-mib "$BOOT_MIB"
+# Standalone read-only early boot probe: no rootfs or USB services required.
+bash "$BASE/scripts/build-boot-probe.sh" "$OUT/probe-initrd.img"
+python3 "$BASE/scripts/make-debian-boot.py" "$KERNEL/Image.gz-dtb" "$OUT/probe-initrd.img" "$UUID" "$OUT/boot-probe.img" --probe --boot-mib "$BOOT_MIB"
 chroot "$ROOT" dpkg-query -W -f='${Package}\t${Version}\n' > "$OUT/packages.tsv"
 cp "$KERNEL"/{kernel-release.txt,build-info.txt,kernel.config,msm8916-jz03.dtb,Image.gz-dtb} "$OUT/"
 cp "$BASE/DEBIAN13.md" "$OUT/"
-cp "$BASE/scripts/inject-ssh-key.sh" "$BASE/scripts/set-root-password.sh" "$OUT/"
-printf 'rootfs_uuid=%s\nrootfs_bytes=%s\nkernel=%s\n' "$UUID" "$((SIZE*1024*1024))" "$REL" > "$OUT/image-info.txt"
+cp "$BASE/scripts/inject-ssh-key.sh" "$BASE/scripts/set-root-password.sh" "$BASE/scripts/make-debian-boot.py" "$BASE/scripts/inject-firmware.sh" "$OUT/"
+printf 'rootfs_uuid=%s\nrootfs_bytes=%s\nrootfs_partition_label=%s\nboot_partition_max_bytes=%s\nkernel=%s\n' "$UUID" "$((SIZE*1024*1024))" "$LABEL" "$((BOOT_MIB*1024*1024))" "$REL" > "$OUT/image-info.txt"
 # Never ship cloned machine identity, host keys, resolver state or CI metadata.
 rm -f "$ROOT/usr/sbin/policy-rc.d" "$ROOT/etc/ssh/ssh_host_"* "$ROOT/var/lib/dbus/machine-id" "$ROOT/var/lib/systemd/random-seed"
 : > "$ROOT/etc/machine-id"
@@ -118,6 +125,13 @@ e2fsck -fn "$IMG"
 test "$(blkid -p -s UUID -o value "$IMG")" = "$UUID"
 debugfs -R "stat /boot/initrd.img-$REL" "$IMG"
 debugfs -R "cat /etc/apt/sources.list.d/debian.sources" "$IMG" | grep -q 'mirrors.aliyun.com'
+debugfs -R "stat /sbin/init" "$IMG"
+# Android sparse is directly usable with fastboot, while the raw compressed copy
+# is retained for Linux/WSL, password injection and recovery tools.
+img2simg "$IMG" "$OUT/rootfs.sparse.img" 4096
+simg2img "$OUT/rootfs.sparse.img" "$ROOT/roundtrip.ext4"
+cmp "$IMG" "$ROOT/roundtrip.ext4"
+rm "$ROOT/roundtrip.ext4"
 zstd -T0 -10 --rm "$IMG"
 (cd "$OUT"; find . -maxdepth 1 -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS)
 echo "Debian 13 ARM64 4G image built and filesystem verified. Hardware not tested."

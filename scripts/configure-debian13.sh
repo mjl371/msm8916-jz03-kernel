@@ -14,10 +14,6 @@ set -eu
 FW=/usr/lib/firmware
 M=/run/jz03-stock-modem
 mkdir -p "$FW" "$M"
-for i in {1..40}; do
-  [[ -b /dev/disk/by-partlabel/modem ]] && break
-  sleep .25
-done
 if [[ -b /dev/disk/by-partlabel/modem ]] &&
    mount -t vfat -o ro,nodev,nosuid,noexec /dev/disk/by-partlabel/modem "$M"; then
   trap 'umount "$M"' EXIT
@@ -29,7 +25,7 @@ if [[ -b /dev/disk/by-partlabel/modem ]] &&
   umount "$M"
   trap - EXIT
 else
-  echo 'Original modem FAT partition unavailable; install matching firmware offline.'
+  echo 'No modem FAT in GPT. Using firmware from rootfs; inject matching files offline if missing.'
 fi
 if [[ -s "$FW/mba.mbn" && -s "$FW/modem.mdt" ]]; then
   modprobe qcom_q6v5_mss || echo 'MSS load failed; see kernel logs'
@@ -286,6 +282,40 @@ cat > "$R/etc/systemd/system/ssh.service.d/jz03-hostkeys.conf" <<'EOF'
 Requires=jz03-ssh-hostkeys.service jz03-debug-firewall.service
 After=jz03-ssh-hostkeys.service jz03-debug-firewall.service
 EOF
+# A visible milestone independent of USB/network: green on means PID1 reached
+# the local filesystem. The boot-probe image blinks green instead.
+cat > "$R/usr/local/sbin/jz03-boot-stage" <<'EOF'
+#!/bin/bash
+set -eu
+echo 'JZ03: Debian userspace mounted root filesystem' > /dev/kmsg
+for led in /sys/class/leds/green:wlan* /sys/class/leds/green:*; do
+  [[ -w $led/brightness ]] || continue
+  echo none > "$led/trigger" 2>/dev/null || true
+  cat "$led/max_brightness" > "$led/brightness"
+  break
+done
+EOF
+chmod 0755 "$R/usr/local/sbin/jz03-boot-stage"
+cat > "$R/etc/systemd/system/jz03-boot-stage.service" <<'EOF'
+[Unit]
+Description=Indicate Debian root filesystem reached userspace
+After=local-fs.target
+Before=jz03-usb-network.service
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/jz03-boot-stage
+RemainAfterExit=yes
+[Install]
+WantedBy=multi-user.target
+EOF
+install -d "$R/var/log/journal" "$R/etc/systemd/journald.conf.d"
+cat > "$R/etc/systemd/journald.conf.d/90-jz03.conf" <<'EOF'
+[Journal]
+Storage=persistent
+SystemMaxUse=32M
+RuntimeMaxUse=8M
+EOF
+chroot "$R" /usr/bin/systemctl --root=/ enable jz03-boot-stage.service
 # Mask the vendor stand-alone gadget service; only our composite owns the UDC.
 chroot "$R" /usr/bin/systemctl --root=/ disable adbd.service
 chroot "$R" /usr/bin/systemctl --root=/ mask adbd.service
