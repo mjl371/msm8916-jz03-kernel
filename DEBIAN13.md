@@ -4,7 +4,7 @@
 
 ## 实测 GPT
 
-新 LK1ST 已确认可用。现有 eMMC 3909091328 bytes：boot 64 MiB，rootfs（mmcblk0p14，GPT 名 rootfs）3537878528 bytes（约 3373.98 MiB）。默认只制作 768 MiB初始 ext4 镜像，首次启动使用在线 resize2fs 扩展至现有 rootfs 分区。服务确认 GPT 名、文件系统 UUID、实际挂载的根设备及容量后才执行；不修改 GPT，也不覆盖 aboot/modemst/fsg/fsc。没有独立 modem FAT 分区，请保留旧系统固件并私下补入。
+新 LK1ST 已确认可用。现有 eMMC 3909091328 bytes：boot 64 MiB，rootfs（mmcblk0p14，GPT 名 rootfs）3537878528 bytes（约 3373.98 MiB）。默认只制作 768 MiB初始 ext4 镜像，首次启动使用在线 resize2fs 扩展至现有 rootfs 分区。服务确认 GPT 名、文件系统 UUID、实际挂载的根设备及容量后才执行；不修改 GPT，也不覆盖 aboot/modemst/fsg/fsc。没有独立 modem FAT 分区，请保留旧系统固件并私下补入。B10 实机已通过 SSH 补入同机 WCNSS/MBA/modem 固件后验证 Wi-Fi、HCI 和 QMI modem 枚举；实体 SIM 注册仍待测试。首次扩容比较使用 findmnt raw 输出，避免 MAJ:MIN 尾随空格造成误判。无 MBA/modem 固件时跳过 rmtfs，避免反复超时重启。
 
 ## 产物
 
@@ -20,7 +20,7 @@
 
 ## 内置配置
 
-- Debian 13 trixie，systemd、NetworkManager、BlueZ、ModemManager、rmtfs、QRTR、QMI 工具、OpenSSH、Wi-Fi/USB/视频/按键诊断工具；不安装 Debian 通用内核以免错用。
+- Debian 13 trixie，systemd、NetworkManager、BlueZ、wireless-regdb（官方无线电规则数据库）、ModemManager、rmtfs、QRTR、QMI 工具、OpenSSH、Wi-Fi/USB/视频/按键诊断工具；不安装 Debian 通用内核以免错用。
 - 已启用内核 NF_TABLES、NF_TABLES_INET（含 IPv4/IPv6）。b8 实机日志证实缺少 inet 支持导致防火墙启动失败并连带 SSH/ADB 不启动；仍保留失败时拒绝开启调试访问安全策略，不绕过防火墙。
 - dpkg 精简 firmware-qcom-soc，保留 APQ8016/MSM8916、Venus 1.8 和 Adreno 3xx 相关文件、版权文档，不装无关的新型号 SoC 固件；不把 APQ8016 的 modem 固件当作 JZ03 原厂对应固件。若需要其他固件可移除 `/etc/dpkg/dpkg.cfg.d/90-jz03-firmware` 后重装该包。
 - APT 采用 deb822 格式，阿里云三组：trixie、trixie-updates、trixie-security；main contrib non-free non-free-firmware，Debian archive keyring 保持签名校验。海外 CI 构建期间使用 Debian 官方源，最终镜像使用阿里云 HTTPS 源。

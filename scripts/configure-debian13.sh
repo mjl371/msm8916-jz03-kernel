@@ -63,6 +63,8 @@ cat > "$R/etc/systemd/system/rmtfs.service.d/jz03.conf" <<'EOF'
 Wants=jz03-stock-firmware.service
 After=jz03-stock-firmware.service
 ConditionPathExists=/proc/device-tree/soc@0/modem@4080000
+ConditionPathExists=/usr/lib/firmware/mba.mbn
+ConditionPathExists=/usr/lib/firmware/modem.mdt
 [Service]
 ExecStart=
 ExecStart=/usr/bin/rmtfs -r -P -s

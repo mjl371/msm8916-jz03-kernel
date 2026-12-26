@@ -64,12 +64,13 @@ chroot "$ROOT" apt-get update
 chroot "$ROOT" env DEBIAN_FRONTEND=noninteractive apt-get install --no-install-recommends -y \
   systemd-sysv udev dbus kmod initramfs-tools e2fsprogs dosfstools ca-certificates \
   openssh-server iproute2 iputils-ping network-manager dnsmasq-base nftables \
-  bluez iw wpasupplicant rfkill modemmanager libqmi-utils qrtr-tools rmtfs adbd \
+  bluez iw wireless-regdb wpasupplicant rfkill modemmanager libqmi-utils qrtr-tools rmtfs adbd \
   firmware-qcom-soc usbutils evtest v4l-utils curl sudo
 chroot "$ROOT" apt-get clean
 test -s "$ROOT/usr/lib/firmware/qcom/apq8016/wcnss.mbn"
 test -s "$ROOT/usr/lib/firmware/qcom/venus-1.8/venus.mbn"
 test -s "$ROOT/usr/share/doc/firmware-qcom-soc/copyright"
+test -s "$ROOT/usr/lib/firmware/regulatory.db"
 du -sh "$ROOT/usr/lib/firmware/qcom"
 # Final installed system uses the user's requested mirror. CI uses the signed
 # official archives above to avoid international runner-to-China failures.
