@@ -72,12 +72,13 @@ ExecStart=
 ExecStart=/usr/bin/rmtfs -r -P -s
 ExecStartPre=/usr/bin/timeout 20 /bin/sh -c 'until test -e /dev/qcom_rmtfs_mem1 && test -e /sys/bus/platform/devices/4080000.modem/remoteproc/remoteproc*/state; do sleep 0.25; done'
 EOF
-# RNDIS only for first boot. No automatic ADB or insecure debug shell.
+# Lab-only dual function USB RNDIS and ADB; one UDC, no network ADB.
 cat > "$R/usr/local/sbin/jz03-usb-network" <<'EOF'
 #!/bin/bash
 set -euo pipefail
 modprobe libcomposite
 modprobe usb_f_rndis
+modprobe usb_f_fs
 C=/sys/kernel/config/usb_gadget
 G=$C/jz03
 for i in {1..120}; do
@@ -109,7 +110,7 @@ MID=$(cat /etc/machine-id)
 printf '%s\n' "$MID" > strings/0x409/serialnumber
 echo JZ03 > strings/0x409/manufacturer
 echo 'JZ03 USB Network' > strings/0x409/product
-echo RNDIS > configs/c.1/strings/0x409/configuration
+echo RNDIS+ADB > configs/c.1/strings/0x409/configuration
 echo 250 > configs/c.1/MaxPower
 # Locally administered unicast MACs, unique to each machine.
 M=${MID:0:10}
@@ -123,12 +124,103 @@ echo RNDIS > functions/rndis.usb0/os_desc/interface.rndis/compatible_id
 echo 5162001 > functions/rndis.usb0/os_desc/interface.rndis/sub_compatible_id
 [[ -L configs/c.1/rndis.usb0 ]] || ln -s functions/rndis.usb0 configs/c.1/
 [[ -L os_desc/c.1 ]] || ln -s configs/c.1 os_desc/
-echo "$UDC" > UDC
+# Prepare FunctionFS before adbd starts. Binding happens only after descriptors
+# become ready; RNDIS-only remains a fallback if FunctionFS/adbd fails.
+mkdir -p functions/ffs.adb /dev/usb-ffs/adb
+if mountpoint -q /dev/usb-ffs/adb || mount -t functionfs adb /dev/usb-ffs/adb; then
+  [[ -L configs/c.1/ffs.adb ]] || ln -s functions/ffs.adb configs/c.1/
+else
+  echo 'FunctionFS mount failed; falling back to RNDIS only'
+fi
 EOF
 chmod 0755 "$R/usr/local/sbin/jz03-usb-network"
+cat > "$R/usr/local/sbin/jz03-usb-bind" <<'EOF'
+#!/bin/bash
+set -euo pipefail
+cd /sys/kernel/config/usb_gadget/jz03
+[[ -z $(cat UDC) ]] || exit 0
+UDC=$(find /sys/class/udc -mindepth 1 -maxdepth 1 -printf '%f\n' | head -n1)
+[[ -n $UDC ]] || exit 1
+if [[ -L configs/c.1/ffs.adb ]]; then
+  for i in {1..40}; do
+    [[ $(cat functions/ffs.adb/ready 2>/dev/null || echo 0) == 1 ]] && break
+    sleep .25
+  done
+  if [[ $(cat functions/ffs.adb/ready 2>/dev/null || echo 0) == 1 ]]; then
+    if echo "$UDC" > UDC; then
+      echo 'RNDIS + ADB bound'
+      exit 0
+    fi
+  fi
+  echo 'ADB not ready or composite binding failed; bind RNDIS only'
+  rm configs/c.1/ffs.adb
+fi
+echo RNDIS > configs/c.1/strings/0x409/configuration
+echo "$UDC" > UDC
+EOF
+chmod 0755 "$R/usr/local/sbin/jz03-usb-bind"
+cat > "$R/etc/systemd/system/jz03-debug-firewall.service" <<'EOF'
+[Unit]
+Description=Restrict lab debug network access
+After=systemd-modules-load.service nftables.service
+Before=jz03-adbd.service ssh.service
+[Service]
+Type=oneshot
+ExecStart=/usr/sbin/nft -f /etc/jz03-debug.nft
+RemainAfterExit=yes
+[Install]
+WantedBy=multi-user.target
+EOF
+cat > "$R/etc/jz03-debug.nft" <<'EOF'
+table inet jz03_debug {
+  chain input {
+    type filter hook input priority -50; policy accept;
+    tcp dport 5555 drop
+    iifname != "usb0" ip daddr 192.168.77.1 tcp dport 22 drop
+  }
+}
+EOF
+cat > "$R/etc/systemd/system/jz03-adbd.service" <<'EOF'
+[Unit]
+Description=JZ03 USB-only ADB root daemon (lab image)
+Requires=jz03-usb-network.service jz03-debug-firewall.service
+After=jz03-usb-network.service jz03-debug-firewall.service
+Before=jz03-usb-bind.service
+[Service]
+Type=notify
+User=root
+Group=root
+Environment=ADBD_PORT=0
+Environment=HOME=/root
+Environment=SHELL=/bin/bash
+ExecStartPre=/usr/bin/mountpoint -q /dev/usb-ffs/adb
+ExecStartPre=/usr/bin/test -e /dev/usb-ffs/adb/ep0
+ExecStart=/usr/lib/android-sdk/platform-tools/adbd
+# Prevent accidental default TCP ADB listener if ep0 is lost.
+SocketBindDeny=ipv4:tcp:5555
+SocketBindDeny=ipv6:tcp:5555
+TimeoutStartSec=20
+[Install]
+WantedBy=multi-user.target
+EOF
+cat > "$R/etc/systemd/system/jz03-usb-bind.service" <<'EOF'
+[Unit]
+Description=Bind JZ03 composite USB gadget or RNDIS fallback
+Requires=jz03-usb-network.service
+Wants=jz03-adbd.service
+After=jz03-usb-network.service jz03-adbd.service
+Before=NetworkManager.service
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/jz03-usb-bind
+RemainAfterExit=yes
+TimeoutStartSec=20
+[Install]
+WantedBy=multi-user.target
+EOF
 cat > "$R/etc/systemd/system/jz03-usb-network.service" <<'EOF'
 [Unit]
-Description=JZ03 USB RNDIS management network
+Description=Prepare JZ03 USB RNDIS and ADB gadget
 Requires=sys-kernel-config.mount
 After=sys-kernel-config.mount systemd-udev-trigger.service
 Before=NetworkManager.service
@@ -172,6 +264,14 @@ PasswordAuthentication no
 KbdInteractiveAuthentication no
 PubkeyAuthentication yes
 EOF
+# Match placed at END of the main configuration, not in the early Include.
+cat >> "$R/etc/ssh/sshd_config" <<'EOF'
+
+# Lab password authentication only over directly connected RNDIS.
+Match User root Address 192.168.77.0/24 LocalAddress 192.168.77.1
+    PermitRootLogin yes
+    PasswordAuthentication yes
+EOF
 cat > "$R/etc/systemd/system/jz03-ssh-hostkeys.service" <<'EOF'
 [Unit]
 Description=Generate unique SSH host keys on the device
@@ -183,10 +283,22 @@ RemainAfterExit=yes
 EOF
 cat > "$R/etc/systemd/system/ssh.service.d/jz03-hostkeys.conf" <<'EOF'
 [Unit]
-Requires=jz03-ssh-hostkeys.service
-After=jz03-ssh-hostkeys.service
+Requires=jz03-ssh-hostkeys.service jz03-debug-firewall.service
+After=jz03-ssh-hostkeys.service jz03-debug-firewall.service
 EOF
-chroot "$R" /usr/bin/systemctl --root=/ enable jz03-stock-firmware.service jz03-usb-network.service NetworkManager.service \
+# Mask the vendor stand-alone gadget service; only our composite owns the UDC.
+chroot "$R" /usr/bin/systemctl --root=/ disable adbd.service
+chroot "$R" /usr/bin/systemctl --root=/ mask adbd.service
+chroot "$R" /usr/bin/systemctl --root=/ enable jz03-stock-firmware.service jz03-usb-network.service \
+  jz03-adbd.service jz03-usb-bind.service jz03-debug-firewall.service NetworkManager.service \
   ModemManager.service bluetooth.service ssh.service rmtfs.service
-# No modem autoconnect profile, no Wi-Fi credentials, no default passwords.
+# Validate actual installed OpenSSH rules against local and remote contexts.
+mkdir -p "$R/run/sshd"
+chroot "$R" /usr/sbin/sshd -t
+local_conf=$(chroot "$R" /usr/sbin/sshd -T -C user=root,host=jz03,addr=192.168.77.2,laddr=192.168.77.1)
+remote_conf=$(chroot "$R" /usr/sbin/sshd -T -C user=root,host=jz03,addr=10.0.0.2,laddr=10.0.0.1)
+grep -qx 'passwordauthentication yes' <<< "$local_conf"
+grep -qx 'permitrootlogin yes' <<< "$local_conf"
+grep -qx 'passwordauthentication no' <<< "$remote_conf"
+# No modem autoconnect profile or Wi-Fi credentials.
 touch "$R/etc/wbd-autostart.off"
