@@ -1,10 +1,15 @@
 # JZ03 · MSM8916 Linux 内核
 
-`main` 分支同时整合 [Linux 6.18.71 LTS](https://github.com/gregkh/linux/tree/68322516d3972657bbf338e17fd1dcad276aa2ad) 和 [Linux 7.4 mainline](https://github.com/torvalds/linux/tree/87b69755cfd30f028f8f8822a7f1ea88036f7d88) 两个固定版本，以及 [Debian 13 USB root 调试镜像构建](DEBIAN13.md)。在 [Actions](https://github.com/mjl371/msm8916-jz03-kernel/actions) 选择 `Build JZ03 Linux 6.18 LTS and 7.4 mainline` 运行一次工作流（或推送内核配置、设备树、脚本、BUILD.md、工作流修改到 `main`），会以 `KVER × VARIANT` 矩阵并行编译 4 份产物：两个内核版本各含 4g 与 nomodem 两版；`Build JZ03 Debian 13 USB root debug` 则基于固定 7.4 4G 内核构建 Debian 13 镜像。
+`main` 分支同时整合 [Linux 6.18.71 LTS](https://github.com/gregkh/linux/tree/68322516d3972657bbf338e17fd1dcad276aa2ad) 和 [Linux 7.4 mainline](https://github.com/torvalds/linux/tree/87b69755cfd30f028f8f8822a7f1ea88036f7d88) 两个固定版本。在 [Actions](https://github.com/mjl371/msm8916-jz03-kernel/actions) 选择 `Build JZ03 Linux 6.18 LTS and 7.4 mainline` 运行一次工作流（或推送内核配置、设备树、脚本、BUILD.md、工作流修改到 `main`），会以 `KVER × VARIANT` 矩阵并行编译 4 份产物：两个内核版本各含 4g 与 nomodem 两版。
 
-## LK1ST 引导器
+## LK1ST aboot 引导器
 
-[JZ03 独立实验构建](lk1st/README.md) 使用 GPIO8 上电按键进入 Fastboot 的配置。仅供开发验证，不随内核刷写。
+[JZ03 独立实验构建](lk1st/README.md) 由工作流 `Build JZ03 LK1ST aboot (experimental)` 编译（修改 `lk1st/**` 或手动运行触发），产物包名为 `jz03-lk1st-23.1-experimental-b<流水号>`，内含实验性 MBN、内嵌 DTB、反编译 DTS、ELF 信息、校验结果与 `SHA256SUMS`。
+
+- 基于固定上游 [LK1ST 23.1](https://github.com/msm8916-mainline/lk2nd) 与 qtestsign MBN v3 开发封装（非安全签名，不含厂商签名），目标 `lk1st-msm8916`，匹配 `xiaoxun,jz03`，`lk2nd,dtb-files = "msm8916-jz03"`。
+- **进入 Fastboot**：按住 Reset 再上电，LK1ST 初始化时采样 TLMM GPIO8（低有效、上拉）并映射到 KEY_HOME，走上游 Fastboot 分支；松开按键正常启动。Linux 接管后使用自己的 KEY_F1 配置。
+- **Fastboot 指示**：LK1ST / Fastboot 期间通过上游 `gpio-leds` 驱动按 `default-state = "on"` 同时点亮红灯 GPIO6、绿灯 GPIO7（均高有效），便于确认设备处于引导器/Fastboot 状态；进入 Linux 后由内核 DTS 接管灯效。
+- 板级 ID 与原机一致（`msm-id=<0xce 0>`、`board-id=<0x08 0x100>`），镜像为 ARM32 ELF 入口 `0x8f600000`，适配 1 MiB `aboot` 分区。刷写前需确认设备已解锁并保留完整备份：`fastboot flash aboot aboot-jz03-lk1st-23.1-experimental.mbn`。它属于 aboot，不是 Linux `boot.img`，不能用 `fastboot boot` 验证。
 
 ## 选择版本
 
