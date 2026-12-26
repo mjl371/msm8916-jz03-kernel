@@ -1,5 +1,4 @@
-name: Build JZ03 LK1ST aboot (experimental)
-on:
+name: Build JZ03 LK1ST aboot
   workflow_dispatch:
   push:
     branches: [main]
@@ -25,7 +24,7 @@ jobs:
         run: bash lk1st/build.sh
       - uses: actions/upload-artifact@v7
         with:
-          name: jz03-lk1st-23.1-experimental-b${{ github.run_number }}
+          name: jz03-lk1st-23.1-b${{ github.run_number }}
           path: lk1st-dist/
           if-no-files-found: error
           retention-days: 30
