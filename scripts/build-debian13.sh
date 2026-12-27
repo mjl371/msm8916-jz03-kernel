@@ -61,7 +61,7 @@ mount --bind /dev "$ROOT/dev"
 mount --bind /dev/pts "$ROOT/dev/pts"
 # Debian firmware-qcom-soc includes hundreds of MiB from unrelated modern SoCs.
 # Retain APQ8016 family support, Adreno 3xx, and MSM8916 Venus 1.8, plus package
-# copyright/docs. Device-specific modem/WCNSS files remain privately injected.
+# copyright/docs. Device-specific modem and calibration files remain privately injected.
 mkdir -p "$ROOT/etc/dpkg/dpkg.cfg.d"
 cat > "$ROOT/etc/dpkg/dpkg.cfg.d/90-jz03-firmware" <<'EOF'
 path-exclude=/usr/lib/firmware/qcom/*
@@ -81,7 +81,12 @@ chroot "$ROOT" env DEBIAN_FRONTEND=noninteractive apt-get install --no-install-r
   bluez iw wireless-regdb wpasupplicant rfkill modemmanager libqmi-utils qrtr-tools rmtfs adbd \
   firmware-qcom-soc usbutils evtest v4l-utils curl sudo
 chroot "$ROOT" apt-get clean
-test -s "$ROOT/usr/lib/firmware/qcom/apq8016/wcnss.mbn"
+# The DT requests wcnss.mdt. Prefer the verified single ELF over any stock
+# split image in the firmware root, without overwriting private files.
+fw="$ROOT/usr/lib/firmware"
+wcn_sha=8ca8f772198c85be50da4914f11982ff79e43abbcbc79283726d0208dbdc64c1
+install -Dm0644 "$fw/qcom/apq8016/wcnss.mbn" "$fw/updates/wcnss.mdt"
+echo "$wcn_sha  $fw/updates/wcnss.mdt" | sha256sum -c -
 test -s "$ROOT/usr/lib/firmware/qcom/venus-1.8/venus.mbn"
 test -s "$ROOT/usr/share/doc/firmware-qcom-soc/copyright"
 # Debian defaults to its own signing key, which mainline cfg80211 does not trust.

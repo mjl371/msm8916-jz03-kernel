@@ -36,6 +36,12 @@
 
 例如第 128 次运行可下载 `jz03-linux-6.18.71-4g-b128.zip`、`jz03-linux-6.18.71-nomodem-b128.zip`、`jz03-linux-7.4.0-4g-b128.zip`、`jz03-linux-7.4.0-nomodem-b128.zip`。每份还有独立诊断包 `jz03-<内核>-build-diagnostics-<变体>-b<流水号>`。内核包包含 Image、Image.gz、Image.gz-dtb、DTB、同版本模块、配置、校验清单、安装和检查脚本。构建会校验版本号、USB、WCNSS 和各版本的基带内存配置。
 
+## Debian 13 镜像的 Wi-Fi 和蓝牙固件
+
+[Debian 13 构建流程](.github/workflows/build-debian13.yml) 默认从 Debian 的 `firmware-qcom-soc` 安装 APQ8016 WCNSS（`CNSS-PR-2-0-1-2-c1-00074`），并校验 SHA-256。仅更新内核 ZIP 不会替换现有系统的固件。JZ03 的 Wi-Fi 校准文件和 4G 基带固件仍需自行提供，详见[镜像说明与回退方法](DEBIAN13.md#wcnss)。
+
+JZ03 在 6.18.71-4g-b18 上使用此版本后蓝牙配对成功。启动时基带曾报 `coex_interface.c:530`，自动恢复后实测可通过 LTE 联网。Debian 13 镜像默认使用 7.4，仍需单独验证。
+
 ## 升级现有 OpenStick Debian
 
 1. 选择一个版本与变体，解压后运行 `sha256sum -c SHA256SUMS`。按照 [BUILD.md](BUILD.md) 安装对应模块、生成匹配的 initramfs 并用本机 Debian boot 备份打包。不同内核版本与变体可并存于不同的模块目录，禁止混用模块与 initramfs。

@@ -61,7 +61,7 @@ done
    若已有公钥，使用自己的现有 .pub 文件；绝不能使用私钥。若已使用本地密码预配置工具或只打算使用 USB ADB，可以跳过公钥注入，但建议保留公钥作为备用恢复方式。注入后 ext4 文件内容变化属于正常，原压缩文件校验仍有效。若 WSL 不支持 loop mount，改用 Linux 主机。
 3. rootfs 镜像写入会覆盖原 Debian，只有已备份完整且确认容量和分区名称正确后，由用户自行在恢复环境写入。保留 aboot、modem、modemst、fsg、fsc、persist 等原始分区。已有 fastboot 根分区名确认为 rootfs 时可用 `fastboot -S 128M flash rootfs rootfs.ext4.img`（按 bootloader 支持，可分块传输；若失败立即停止，不改变其他分区）。对于未经离线修改的镜像也可用 `fastboot -S 64M flash rootfs rootfs.sparse.img`，与 raw 二选一；若离线改过密码、公钥或固件，原始 sparse 不再对应；优先在 Linux/WSL 重新生成兼容 sparse：`e2fsck -fn rootfs.ext4.img && python3 ext4-to-sparse.py rootfs.ext4.img rootfs-local.sparse.img`，再刷 rootfs-local.sparse.img。也可刷已修改的 raw，但 fastboot 可能重新生成 FILL。先尝试 `fastboot boot boot.img`，确认可恢复后才考虑持久化 boot。若首选直启失败，可先 `fastboot boot boot-probe.img` 独立检测内核（绿灯每秒交替亮灭，无 USB 属正常），长按复位或断电退出；然后尝试备用 `fastboot boot boot-direct.img`（仅与同一 rootfs 配对），保存串口/LED/USB 枚举信息；两者均失败则恢复备份，不盲刷。新 LK1ST 已验证可启动，无需重复刷 aboot。若绿灯常亮且 USB 网卡可 ping、但 SSH/ADB 无法连接，可临时 `fastboot boot boot-usb-rescue.img`，从 COM 串口提取服务日志。
 4. Windows PC USB 应枚举 RNDIS 网卡、自动 DHCP，IP 为 192.168.77.x。先用 `adb devices`、`adb shell id` 验证 uid=0。若未在镜像离线预设密码，执行 `adb shell passwd root` 并设置两次密码，然后尝试 `ssh root@192.168.77.1`。如 Windows ADB 接口没有驱动，在设备管理器仅为 ADB 接口安装 WinUSB，保留 RNDIS 网卡。如自动 DHCP 不工作可在 USB 网卡手工配置 192.168.77.2/24，不要设置影响主网卡的默认网关。首次启动扩容后用 `df -h /` 查看容量，`journalctl -u jz03-grow-rootfs` 查看扩容结果。失败时其余启动服务不会依赖它，可检查原因后 `systemctl restart jz03-grow-rootfs`（仅在上述安全校验通过时执行）。检查 `uname -r`、`check-device`、`check-cellular`、`mmcli -L`、`nmcli device status`。系统成功进入 Debian userspace 后绿灯常亮，若此时 USB 无枚举，重点查 gadget、ADB 及 RNDIS；若无法启动或 USB 无法枚举，请保留串口/引导日志；不建议立即刷 boot。
-5. 当前 JZ03 GPT 无独立 modem FAT。下载 raw zstd 并解压后，使用 `sudo bash inject-firmware.sh rootfs.ext4.img /path/to/own/firmware` 将自己的原厂 MBA/modem 或原系统 WCNSS 固件补入（例如解压原厂固件提取包后指向 firmware 子目录；保留原设备 Wi-Fi 校准文件，只在私有镜像操作）。修改后按上文重新生成 sparse（或刷修改后的 raw），而不是原始 sparse。也可通过启动后的 ADB 私下补入 /usr/lib/firmware（不动 NV），检查 `journalctl -u jz03-stock-firmware -u rmtfs -u ModemManager`。不自动开启 eSIM。需要 Wi-Fi 板级 NV/校准只能使用自己设备的已知适配文件，不使用别的型号数据。
+5. 当前 JZ03 GPT 无独立 modem FAT。下载 raw zstd 并解压后，使用 `sudo bash inject-firmware.sh rootfs.ext4.img /path/to/own/firmware` 补入本机 MBA/modem、Wi-Fi 校准文件及可选的原厂 WCNSS 回退文件（例如解压原厂固件提取包后指向 firmware 子目录；保留原设备 Wi-Fi 校准文件，只在私有镜像操作）。修改后按上文重新生成 sparse（或刷修改后的 raw），而不是原始 sparse。也可通过启动后的 ADB 私下补入 /usr/lib/firmware（不动 NV），检查 `journalctl -u jz03-stock-firmware -u rmtfs -u ModemManager`。不自动开启 eSIM。需要 Wi-Fi 板级 NV/校准只能使用自己设备的已知适配文件，不使用别的型号数据。
 
 ## CI
 
@@ -69,3 +69,11 @@ done
 
 本地构建入口：`sudo bash scripts/build-debian13.sh /path/to/kernel-artifact /path/to/empty-out`（原生 arm64、Debian trixie、安装 debootstrap、debian-archive-keyring、e2fsprogs、zstd、python3、openssh-client、util-linux、android-sdk-libsparse-utils、busybox-static、cpio）。ROOTFS_PARTLABEL 默认 rootfs，BOOT_PARTITION_MIB 默认 64；实际 GPT 信息优先。ROOTFS_MIB 默认 768（范围 768–3373；需要容纳实际软件包）。可通过环境 SSH_PUBLIC_KEY 传入单个公钥。公共 CI 镜像不附带密码或密码哈希。下载、解压后，在 Linux/WSL 上执行 `sudo bash set-root-password.sh rootfs.ext4.img`，按提示输入密码两次，再刷入私有镜像。此操作在本机离线进行；不要分享修改后的镜像。也可等启动后通过 `adb shell passwd root` 设置密码。稳定使用时应更换强密码并关闭 USB root ADB。
 
+
+## WCNSS
+
+构建脚本从 Debian 包提取 `qcom/apq8016/wcnss.mbn`，以完整 ELF 安装到 `/usr/lib/firmware/updates/wcnss.mdt`。SHA-256 为 `8ca8f772198c85be50da4914f11982ff79e43abbcbc79283726d0208dbdc64c1`，不匹配时停止构建。内核优先查找 updates，离线注入和启动时导入的原厂分片仍保留在上一级目录。请保留本机的 `wlan/prima/WCNSS_qcom_wlan_nv.bin`，不要替换为开发板的 NV。
+
+启动后用 `sudo dmesg | grep -E 'CRM version|coex_interface|modem is now up'` 检查版本及基带恢复情况。预期 CRM 为 `CNSS-PR-2-0-1-2-c1-00074`。若基带恢复后仍无法联网，先用 `mmcli -L` 和 `mmcli -m any` 检查识别及注册状态。
+
+如需回退，先确认 `/usr/lib/firmware/` 中有完整的原机 `wcnss.mdt` 和匹配的 `wcnss.bXX` 分片，再将 `/usr/lib/firmware/updates/wcnss.mdt` 改名为 `wcnss.mdt.disabled` 并重启。恢复文件名并重启即可重新启用新版。此方法适用于本流程生成的镜像，另设的 `firmware_class.path` 优先级更高。

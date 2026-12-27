@@ -32,10 +32,10 @@ if [[ -s "$FW/mba.mbn" && -s "$FW/modem.mdt" ]]; then
 else
   echo 'Missing original MBA/modem firmware; not loading MSS'
 fi
-if [[ -s "$FW/wcnss.mdt" ]]; then
+if [[ -s "$FW/updates/wcnss.mdt" || -s "$FW/wcnss.mdt" ]]; then
   modprobe qcom_wcnss_pil || echo 'WCNSS load failed; see kernel logs'
 else
-  echo 'Missing original WCNSS firmware; Wi-Fi/BT may be unavailable'
+  echo 'Missing WCNSS firmware; Wi-Fi/BT may be unavailable'
 fi
 EOF
 chmod 0755 "$R/usr/local/sbin/jz03-stock-firmware"
