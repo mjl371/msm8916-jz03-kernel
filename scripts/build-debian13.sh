@@ -220,6 +220,11 @@ test "$(blkid -p -s UUID -o value "$IMG")" = "$UUID"
 debugfs -R "stat /boot/initrd.img-$REL" "$IMG"
 debugfs -R "cat /etc/apt/sources.list.d/debian.sources" "$IMG" | grep -q 'mirrors.aliyun.com'
 debugfs -R "stat /sbin/init" "$IMG"
+# Confirm all three USB management settings in the delivered filesystem.
+debugfs -R "cat /etc/NetworkManager/system-connections/jz03-usb.nmconnection" "$IMG" | grep -Fxq 'address1=192.168.68.1/24'
+debugfs -R "cat /etc/jz03-debug.nft" "$IMG" | grep -Fxq '    iifname != "usb0" ip daddr 192.168.68.1 tcp dport 22 drop'
+debugfs -R "cat /etc/ssh/sshd_config" "$IMG" | grep -Fxq 'Match User root Address 192.168.68.0/24 LocalAddress 192.168.68.1'
+echo "USB management defaults verified in rootfs: 192.168.68.1/24"
 # Verify the exact firmware bytes actually stored in the final ext4.
 debugfs -R "dump -p /usr/lib/firmware/$venus_rel $ROOT/venus-image-check.mbn" "$IMG"
 echo "$venus_sha  $ROOT/venus-image-check.mbn" | sha256sum -c -

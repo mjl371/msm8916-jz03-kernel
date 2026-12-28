@@ -174,7 +174,7 @@ table inet jz03_debug {
   chain input {
     type filter hook input priority -50; policy accept;
     tcp dport 5555 drop
-    iifname != "usb0" ip daddr 192.168.77.1 tcp dport 22 drop
+    iifname != "usb0" ip daddr 192.168.68.1 tcp dport 22 drop
   }
 }
 EOF
@@ -250,7 +250,7 @@ autoconnect=true
 
 [ipv4]
 method=shared
-address1=192.168.77.1/24
+address1=192.168.68.1/24
 
 [ipv6]
 method=disabled
@@ -266,7 +266,7 @@ EOF
 cat >> "$R/etc/ssh/sshd_config" <<'EOF'
 
 # Lab password authentication only over directly connected RNDIS.
-Match User root Address 192.168.77.0/24 LocalAddress 192.168.77.1
+Match User root Address 192.168.68.0/24 LocalAddress 192.168.68.1
     PermitRootLogin yes
     PasswordAuthentication yes
 EOF
@@ -327,11 +327,13 @@ chroot "$R" /usr/bin/systemctl --root=/ enable jz03-stock-firmware.service jz03-
 # Validate actual installed OpenSSH rules against local and remote contexts.
 mkdir -p "$R/run/sshd"
 chroot "$R" /usr/sbin/sshd -t
-local_conf=$(chroot "$R" /usr/sbin/sshd -T -C user=root,host=jz03,addr=192.168.77.2,laddr=192.168.77.1)
+local_conf=$(chroot "$R" /usr/sbin/sshd -T -C user=root,host=jz03,addr=192.168.68.2,laddr=192.168.68.1)
 remote_conf=$(chroot "$R" /usr/sbin/sshd -T -C user=root,host=jz03,addr=10.0.0.2,laddr=10.0.0.1)
+wrong_local_conf=$(chroot "$R" /usr/sbin/sshd -T -C user=root,host=jz03,addr=192.168.68.2,laddr=10.0.0.1)
 grep -qx 'passwordauthentication yes' <<< "$local_conf"
 grep -qx 'permitrootlogin yes' <<< "$local_conf"
 grep -qx 'passwordauthentication no' <<< "$remote_conf"
+grep -qx 'passwordauthentication no' <<< "$wrong_local_conf"
 # Consistent Bash colors for SSH/ADB terminals and future local users.
 # Keep scripted/non-interactive sessions and NO_COLOR terminals clean.
 cat > "$R/etc/jz03-bash-colors" <<'EOF'
