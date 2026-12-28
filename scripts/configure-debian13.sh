@@ -256,6 +256,17 @@ address1=192.168.68.1/24
 method=disabled
 EOF
 chmod 0600 "$R/etc/NetworkManager/system-connections/jz03-usb.nmconnection"
+# Generate an open AP using the target Debian NetworkManager parser, without
+# starting NetworkManager in the build container or binding to a host device.
+# AP/STA share the JZ03 Wi-Fi radio; prefer a later user-created STA profile.
+chroot "$R" /usr/bin/nmcli --offline connection add type wifi ifname '*' \
+  con-name jz03-hotspot ssid JZ03 connection.autoconnect yes \
+  connection.autoconnect-priority -10 802-11-wireless.mode ap \
+  802-11-wireless.band bg 802-11-wireless.channel 6 \
+  802-11-wireless.cloned-mac-address permanent \
+  ipv4.method shared ipv4.addresses 10.77.0.1/24 ipv6.method disabled \
+  > "$R/etc/NetworkManager/system-connections/jz03-hotspot.nmconnection"
+chmod 0600 "$R/etc/NetworkManager/system-connections/jz03-hotspot.nmconnection"
 cat > "$R/etc/ssh/sshd_config.d/95-jz03.conf" <<'EOF'
 PermitRootLogin prohibit-password
 PasswordAuthentication no
@@ -330,10 +341,13 @@ chroot "$R" /usr/sbin/sshd -t
 local_conf=$(chroot "$R" /usr/sbin/sshd -T -C user=root,host=jz03,addr=192.168.68.2,laddr=192.168.68.1)
 remote_conf=$(chroot "$R" /usr/sbin/sshd -T -C user=root,host=jz03,addr=10.0.0.2,laddr=10.0.0.1)
 wrong_local_conf=$(chroot "$R" /usr/sbin/sshd -T -C user=root,host=jz03,addr=192.168.68.2,laddr=10.0.0.1)
+wifi_conf=$(chroot "$R" /usr/sbin/sshd -T -C user=root,host=jz03,addr=10.77.0.2,laddr=10.77.0.1)
 grep -qx 'passwordauthentication yes' <<< "$local_conf"
 grep -qx 'permitrootlogin yes' <<< "$local_conf"
 grep -qx 'passwordauthentication no' <<< "$remote_conf"
 grep -qx 'passwordauthentication no' <<< "$wrong_local_conf"
+grep -qx 'passwordauthentication no' <<< "$wifi_conf"
+grep -qx 'pubkeyauthentication yes' <<< "$wifi_conf"
 # Consistent Bash colors for SSH/ADB terminals and future local users.
 # Keep scripted/non-interactive sessions and NO_COLOR terminals clean.
 cat > "$R/etc/jz03-bash-colors" <<'EOF'

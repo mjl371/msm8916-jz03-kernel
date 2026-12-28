@@ -80,6 +80,24 @@ v4l2-ctl -d /dev/video0 --list-formats
 
 设备树、IOMMU、时钟、电源域、DMA 与 V4L2 M2M 均需实机验证。未安装 FFmpeg 或 GStreamer；仅凭 `/dev/video*` 枚举不能证明视频实际解码成功。
 
+## 默认 Wi-Fi 热点
+
+首次启动 NetworkManager 自动启动 `jz03-hotspot`（SSID **JZ03**，2.4 GHz 信道 6，无加密）；网关 10.77.0.1/24，shared 模式自动提供 DHCP/NAT。USB RNDIS 独立使用 192.168.68.1/24。Wi-Fi 端 SSH 仍仅允许公钥认证，TCP ADB 保持禁用。**开放热点没有密码保护，附近设备可能使用共享蜂窝流量，请仅在可信环境开启。**
+
+需要将 Wi-Fi 改为客户端模式时（同一无线芯片不能保证 AP 与 STA 共存），先保留 USB 管理连接，从 USB SSH 或 ADB 执行：
+
+```bash
+nmcli con mod jz03-hotspot connection.autoconnect no
+nmcli con down jz03-hotspot
+nmcli dev wifi list
+# nmcli --ask dev wifi connect "<SSID>"
+# 切回热点：
+# nmcli con mod jz03-hotspot connection.autoconnect yes
+# nmcli con up jz03-hotspot
+```
+
+镜像打包时通过 Debian 自带 nmcli 离线生成连接，核对最终 ext4 配置及 Wi-Fi SSH 登录规则；实机启动仍要求 WCNSS 与板级校准文件可用。
+
 ## shared 网络规则验证（新内核实机）
  
 升级新 boot 和同版模块后，用 check-only 事务验证 IPv4、IPv6 及 inet 的 reject 表达式；不写入实际防火墙规则。三次均须成功，再测试 NetworkManager 的 shared Wi-Fi/USB DHCP、转发及 NAT：

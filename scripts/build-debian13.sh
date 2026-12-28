@@ -225,6 +225,17 @@ debugfs -R "cat /etc/NetworkManager/system-connections/jz03-usb.nmconnection" "$
 debugfs -R "cat /etc/jz03-debug.nft" "$IMG" | grep -Fxq '    iifname != "usb0" ip daddr 192.168.68.1 tcp dport 22 drop'
 debugfs -R "cat /etc/ssh/sshd_config" "$IMG" | grep -Fxq 'Match User root Address 192.168.68.0/24 LocalAddress 192.168.68.1'
 echo "USB management defaults verified in rootfs: 192.168.68.1/24"
+# Confirm the final ext4 contains the generated open Wi-Fi access point.
+hotspot=$(debugfs -R "cat /etc/NetworkManager/system-connections/jz03-hotspot.nmconnection" "$IMG")
+for line in 'id=jz03-hotspot' 'autoconnect-priority=-10' 'ssid=JZ03' 'mode=ap' 'band=bg' 'channel=6' 'method=shared' 'address1=10.77.0.1/24' 'method=disabled'; do
+  grep -Fxq "$line" <<< "$hotspot"
+done
+# NetworkManager may omit autoconnect=true (its default); reject false.
+if grep -Eq '^autoconnect=false$|^\[wifi-security\]$|^\[802-11-wireless-security\]$|^key-mgmt=' <<< "$hotspot"; then
+  echo "Expected auto-start open Wi-Fi access point" >&2
+  exit 1
+fi
+echo "Wi-Fi hotspot defaults verified in rootfs: JZ03 (open), 10.77.0.1/24"
 # Verify the exact firmware bytes actually stored in the final ext4.
 debugfs -R "dump -p /usr/lib/firmware/$venus_rel $ROOT/venus-image-check.mbn" "$IMG"
 echo "$venus_sha  $ROOT/venus-image-check.mbn" | sha256sum -c -

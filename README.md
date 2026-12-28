@@ -47,7 +47,7 @@ gh workflow run build-debian13.yml -f kernel_version=7.4.0 -f rootfs_mib=768
 
 ## Debian 13 镜像与硬件固件
 
-USB RNDIS 默认管理地址为 `192.168.68.1/24`，电脑自动获取同网段 DHCP 地址，使用 `ssh root@192.168.68.1` （需预设密码或公钥）。
+USB RNDIS 默认管理地址为 `192.168.68.1/24`，电脑自动获取同网段 DHCP 地址，使用 `ssh root@192.168.68.1` （需预设密码或公钥）。 默认 Wi-Fi 热点 `JZ03`（开放式、2.4 GHz），网关 `10.77.0.1/24`，自动 DHCP；Wi-Fi SSH 仅公钥认证。开放热点会允许附近设备连接及使用共享上网，仅在可信测试环境使用。
 
 [Debian 13 构建流程](.github/workflows/build-debian13.yml) 默认从 Debian 的 `firmware-qcom-soc` 安装 APQ8016 WCNSS（`CNSS-PR-2-0-1-2-c1-00074`），并校验 SHA-256。仅更新内核 ZIP 不会替换现有系统的固件。JZ03 的 Wi-Fi 校准文件和 4G 基带固件仍需自行提供，详见[镜像说明与回退方法](DEBIAN13.md#wcnss)。
 
