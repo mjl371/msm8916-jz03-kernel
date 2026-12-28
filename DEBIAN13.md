@@ -1,6 +1,6 @@
 # JZ03 Debian 13 ARM64 4G 镜像（USB root 调试版）
 
-在当前 linux-7.4 分支的 JZ03 4G (实体 SIM) 适配上重新编译内核、构建全新 Debian 13 trixie ARM64 最小系统，而不是升级/复制旧 OpenStick 系统。内核变更后仍须实机验证。此分支的 CI 不会操作任何真实设备。
+基于 JZ03 4G (实体 SIM) 适配重新编译内核（默认 7.4 系列最新稳定标签，可选 6.18 系列或指定版本）、构建全新 Debian 13 trixie ARM64 最小系统，而不是升级/复制旧 OpenStick 系统。内核变更后仍须实机验证。此分支的 CI 不会操作任何真实设备。
 
 ## 实测 GPT
 
@@ -16,7 +16,7 @@
 - `boot-usb-rescue.img`：临时只读救援，物理 USB CDC ACM 串口输出安装系统的日志并提供 rescue shell；只匹配本次 rootfs UUID，不启用网络、不回放 ext4 journal。用 PuTTY Serial 115200 连接 COM 端口。**只能临时 fastboot boot，不能刷入 boot 分区。**
 - `rootfs.sparse.img`：可直接给 Fastboot 的 Android sparse 镜像；按 ext4 的真实分配位图生成 RAW（含已分配的零数据）及 DONT_CARE（仅未分配块），不使用 FILL，避免旧 LK 对大段零填充进行大量 4 KiB 写入。CI 独立展开、比较所有已分配块，模拟未分配块残留非零旧数据后再次执行 e2fsck；未分配块不要求与原镜像逐字节相同。不需 WSL 解压。请先确认逻辑容量。
 - `rootfs.ext4.img.zst`：压缩后的原始 ext4 **分区**镜像，默认 768 MiB 未压缩；不是整盘镜像、没有 GPT/aboot/modem/NV 数据。解压后与 boot.img 配套使用。
-- `kernel-release.txt`、`build-info.txt`、`kernel.config`、`packages.tsv`、`image-info.txt`、`SHA256SUMS`，以及 SSH 公钥注入脚本。源码在构建产物对应的 Git commit。
+- `kernel-release.txt`、`build-info.txt`、`kernel.config`、`packages.tsv`、`packages-installed.tsv`、`packages-manual.txt`、`venus-firmware.txt`、`firmware-qcom-soc.copyright`、`image-info.txt`、`SHA256SUMS`，以及 SSH 公钥注入脚本。源码在构建产物对应的 Git commit。
 
 **默认 zip** 为 Fastboot 包（仅 sparse 系统镜像、配套 boot、探针与元数据），开启 ZIP 压缩；**raw zip** 为可选离线注入固件/公钥/密码包（仅 raw zstd、配套 boot 与离线打包工具）。无需同时下载。两包各有自己的 SHA256SUMS。
 
@@ -25,11 +25,60 @@
 - Debian 13 trixie，systemd、NetworkManager、BlueZ、wireless-regdb（官方无线电规则数据库）、ModemManager、rmtfs、QRTR、QMI 工具、OpenSSH、Wi-Fi/USB/视频/按键诊断工具；不安装 Debian 通用内核以免错用。
 - 已启用内核 NF_TABLES、NF_TABLES_INET（含 IPv4/IPv6）。b8 实机日志证实缺少 inet 支持导致防火墙启动失败并连带 SSH/ADB 不启动；仍保留失败时拒绝开启调试访问安全策略，不绕过防火墙。
 - B10 实机确认 NetworkManager 的 shared Wi-Fi/USB 创建 `nm-shared` nftables 转发规则时，`reject` 表达式因内核 CONFIG_NFT_REJECT 未启用而返回 ENOENT。此次补齐 NFT_REJECT core 与 IPv4/IPv6/inet 模块及 NF_REJECT_IPV4/6，同时编入 NetworkManager 会探测的 FTP/IRC/SIP/TFTP/PPTP/H.323 conntrack/NAT helpers（按需模块，不配置自动 helper 绑定；普通 NAT 不依赖这些协议 helper）。CI 在 olddefconfig 后严格核对 config，并核实实际安装的 .ko 文件；不会绕过防火墙。
-- B14 实机发现 Debian 默认规则库由 `benh@debian.org` 签名，上游内核仅信任随源码提供的证书。镜像构建时使用 `update-alternatives --set regulatory.db /lib/firmware/regulatory.db-upstream` 同步选择数据库及配套签名；内核显式要求签名并启用上游证书。CI 使用该内核固定源码导出的 `regdb-trusted-certs.pem` 验证实际 PKCS#7 签名，证书不匹配直接构建失败，不关闭签名校验。
+- B14 实机发现 Debian 默认规则库由 `benh@debian.org` 签名，上游内核仅信任随源码提供的证书。镜像构建时使用 `update-alternatives --set regulatory.db /lib/firmware/regulatory.db-upstream` 同步选择数据库及配套签名；内核显式要求签名并启用上游证书。CI 使用该内核实际源码提交导出的 `regdb-trusted-certs.pem` 验证实际 PKCS#7 签名，证书不匹配直接构建失败，不关闭签名校验。
 - dpkg 精简 firmware-qcom-soc，保留 APQ8016/MSM8916、Venus 1.8 和 Adreno 3xx 相关文件、版权文档，不装无关的新型号 SoC 固件；不把 APQ8016 的 modem 固件当作 JZ03 原厂对应固件。若需要其他固件可移除 `/etc/dpkg/dpkg.cfg.d/90-jz03-firmware` 后重装该包。
 - APT 采用 deb822 格式，阿里云三组：trixie、trixie-updates、trixie-security；main contrib non-free non-free-firmware，Debian archive keyring 保持签名校验。海外 CI 构建期间使用 Debian 官方源，最终镜像使用阿里云 HTTPS 源。
 - 首次启动 USB RNDIS + DHCP（192.168.77.1/24）。优先支持实体 SIM，保留 GPIO6/7/8、GPIO21、GPIO121 和最新 4G DT 配置。仅通过 /dev/disk/by-partlabel/modem 只读挂载现有原厂 FAT 分区，导入明确白名单的 mba/modem/wcnss 固件到新 rootfs，未包含设备专有固件或 NV。rmtfs 采用已有的只读模式；若固件缺失、分区不匹配或 Wi-Fi NV 缺少，按现有原机固件恢复。未保证蜂窝、Wi-Fi 或蓝牙已正常工作；不自动连接蜂窝/扫描基站或切卡。
 - 调试版使用同一个 gadget 提供 RNDIS + USB FunctionFS ADB root shell；ADB 不需要额外授权，仅用于可信的物理 USB 连接，默认不启用 TCP ADB。若 ADB 无法启动，尝试回退至 RNDIS。SSH 密码登录限制于 USB 管理地址 192.168.77.1 与 192.168.77.0/24；其他网络仅公钥。公开产物的 root 密码锁定，必须在下载后用本地工具设置密码，也可以首次通过 USB ADB 设置。每台设备首次启动重新生成 SSH host keys 和 machine-id。不要在生产或不可信 USB 主机上使用调试版。
+
+## Debian 构建、软件包与实际清单
+
+Actions 先编译所选版本的 JZ03 4G 内核，再由 ARM64 原生 runner 的 Debian trixie 容器运行 `scripts/build-debian13.sh`。构建入口执行 `debootstrap --arch=arm64 --variant=minbase`，安装下表明确指定的软件包（APT 保持签名认证，禁用 recommends），自动解析并安装所需依赖。默认 768 MiB ext4，首次开机按原有 GPT 容量扩展；不含桌面环境或通用 Debian 内核。
+
+| 用途 | 明确安装的软件包（不含自动依赖） |
+| --- | --- |
+| 基础系统、存储、引导 | debootstrap minbase、ca-certificates、systemd-sysv、udev、dbus、kmod、initramfs-tools、e2fsprogs、dosfstools、sudo |
+| 网络和管理 | openssh-server、iproute2、iputils-ping、network-manager、dnsmasq-base、nftables、curl |
+| 无线及蜂窝 | bluez、iw、wireless-regdb、wpasupplicant、rfkill、modemmanager、libqmi-utils、qrtr-tools、rmtfs |
+| USB、视频、按键及固件 | adbd、usbutils、evtest、v4l-utils、firmware-qcom-soc（仅保留板级相关路径） |
+
+每次构建产生的 **实际清单** 随两个 ZIP 分发，而不是把可变 Debian 版本号写死到 README：
+
+- `packages.tsv`：兼容的包名、版本清单。
+- `packages-installed.tsv`：从完成构建的 rootfs 的 dpkg 数据库提取，包含全部实际安装包（包括依赖）的包名、架构、版本和 Installed-Size（KiB，dpkg 元数据，不等于镜像实际占用，尤其精简固件后）。
+- `packages-manual.txt`：APT 标记为手动安装的实际包；包括初始系统包。
+- `venus-firmware.txt`：Venus 固件来源、版本、路径和 SHA-256；`firmware-qcom-soc.copyright` 保留 Debian 包的原始版权说明。均纳入 SHA256SUMS 校验。
+
+在已启动的 Debian 中查看实际运行系统（可能已与 CI 产物不同）：
+
+```bash
+dpkg-query -W -f='${db:Status-Abbrev}\t${binary:Package}\t${Architecture}\t${Version}\t${Installed-Size}\n' | awk -F '\t' '$1 ~ /^ii/'
+apt-mark showmanual
+df -h /
+```
+
+## Qualcomm Venus 1.8 编解码固件
+
+两个内核系列的 MSM8916 Venus 驱动（`drivers/media/platform/qcom/venus/core.c` 中 `msm8916_res.fwname`）均加载 `qcom/venus-1.8/venus.mbn`，镜像路径为 `/usr/lib/firmware/qcom/venus-1.8/venus.mbn`（`/lib/firmware` 在 usrmerge 系统指向该处）。
+
+构建从签名验证的 Debian trixie [firmware-qcom-soc](https://packages.debian.org/trixie/firmware-qcom-soc) non-free-firmware 软件包获取原文件，而非提取其他设备的 Android 固件。该文件对应上游 [linux-firmware 20250410 标签](https://git.kernel.org/pub/scm/linux/kernel/git/firmware/linux-firmware.git/tree/qcom/venus-1.8/venus.mbn?h=20250410) 的 VIDEO.VE.1.8-00109（992,976 bytes）；[WHENCE](https://kernel.googlesource.com/pub/scm/linux/kernel/git/firmware/linux-firmware.git/+/refs/tags/20250211/WHENCE) 标记此文件可再分发，须遵守 LICENSE.qcom 与 qcom/NOTICE.txt。保留发行包版权说明，不将板卡私有固件或 NV 提交仓库。
+
+- SHA-256：`f2089a12976b5c798a13742ff5bfea76521f114623c584052426ab0a5dc0870c`。构建校验包安装后的实际文件，再从完成的 ext4 镜像提取复核。若上游变更，需重新审查，而非跳过校验。
+- 不额外通过外网下载固件到生产设备；若现有系统缺少该文件，可重新安装 Debian 软件包（注意磁盘空间与精简策略），或从本次验证通过的镜像提取对应文件。
+
+实机验证（有固件不等于硬件编解码已工作）：
+
+```bash
+sha256sum /usr/lib/firmware/qcom/venus-1.8/venus.mbn
+sudo dmesg | grep -iE 'venus|firmware'
+v4l2-ctl --list-devices
+# 根据实际 Venus 解码/编码设备节点分别查看能力：
+v4l2-ctl -d /dev/video0 --all
+v4l2-ctl -d /dev/video0 --list-formats-out
+v4l2-ctl -d /dev/video0 --list-formats
+```
+
+设备树、IOMMU、时钟、电源域、DMA 与 V4L2 M2M 均需实机验证。未安装 FFmpeg 或 GStreamer；仅凭 `/dev/video*` 枚举不能证明视频实际解码成功。
 
 ## shared 网络规则验证（新内核实机）
  
@@ -65,9 +114,9 @@ done
 
 ## CI
 
-分支 main 推送相关文件时触发；可通过修改/提交配置重新构建。构建使用 GitHub 托管 arm64 runner/native Debian trixie 容器生成 rootfs，前置 x86_64 job 编译固定 JZ03 4g 内核。最终产物经过 SHA256、Android boot 双模式测试、几何校验、ext4 e2fsck、实际分配块比对和非零陈旧空闲块模拟测试；未执行硬件测试。镜像源依据 [阿里云 Debian 镜像](https://developer.aliyun.com/mirror/debian/) 与 [Debian Security 镜像](https://developer.aliyun.com/mirror/debian-security/)。
+分支 main 推送相关文件时触发；也可在 Actions 手动运行。kernel_version 默认为 7.4（自动选该系列最新稳定标签），可选 6.18、7.4 或准确三段式版本（如 6.18.0、7.4.0）；产物名称含实际内核版本与构建号。可通过修改/提交配置重新构建。构建使用 GitHub 托管 arm64 runner/native Debian trixie 容器生成 rootfs，前置 x86_64 job 解析并编译选定版本的 JZ03 4g 内核。最终产物经过 SHA256、Android boot 双模式测试、几何校验、ext4 e2fsck、实际分配块比对和非零陈旧空闲块模拟测试；未执行硬件测试。镜像源依据 [阿里云 Debian 镜像](https://developer.aliyun.com/mirror/debian/) 与 [Debian Security 镜像](https://developer.aliyun.com/mirror/debian-security/)。
 
-本地构建入口：`sudo bash scripts/build-debian13.sh /path/to/kernel-artifact /path/to/empty-out`（原生 arm64、Debian trixie、安装 debootstrap、debian-archive-keyring、e2fsprogs、zstd、python3、openssh-client、util-linux、android-sdk-libsparse-utils、busybox-static、cpio）。ROOTFS_PARTLABEL 默认 rootfs，BOOT_PARTITION_MIB 默认 64；实际 GPT 信息优先。ROOTFS_MIB 默认 768（范围 768–3373；需要容纳实际软件包）。可通过环境 SSH_PUBLIC_KEY 传入单个公钥。公共 CI 镜像不附带密码或密码哈希。下载、解压后，在 Linux/WSL 上执行 `sudo bash set-root-password.sh rootfs.ext4.img`，按提示输入密码两次，再刷入私有镜像。此操作在本机离线进行；不要分享修改后的镜像。也可等启动后通过 `adb shell passwd root` 设置密码。稳定使用时应更换强密码并关闭 USB root ADB。
+本地构建入口：`sudo bash scripts/build-debian13.sh /path/to/kernel-artifact /path/to/empty-out`（原生 arm64、Debian trixie、安装 debootstrap、debian-archive-keyring、e2fsprogs、zstd、python3、openssh-client、util-linux、android-sdk-libsparse-utils、busybox-static、cpio、openssl、ca-certificates）。ROOTFS_PARTLABEL 默认 rootfs，BOOT_PARTITION_MIB 默认 64；实际 GPT 信息优先。ROOTFS_MIB 默认 768（范围 768–3373；需要容纳实际软件包）。可通过环境 SSH_PUBLIC_KEY 传入单个公钥。公共 CI 镜像不附带密码或密码哈希。下载、解压后，在 Linux/WSL 上执行 `sudo bash set-root-password.sh rootfs.ext4.img`，按提示输入密码两次，再刷入私有镜像。此操作在本机离线进行；不要分享修改后的镜像。也可等启动后通过 `adb shell passwd root` 设置密码。稳定使用时应更换强密码并关闭 USB root ADB。
 
 
 ## WCNSS

@@ -87,8 +87,25 @@ fw="$ROOT/usr/lib/firmware"
 wcn_sha=8ca8f772198c85be50da4914f11982ff79e43abbcbc79283726d0208dbdc64c1
 install -Dm0644 "$fw/qcom/apq8016/wcnss.mbn" "$fw/updates/wcnss.mdt"
 echo "$wcn_sha  $fw/updates/wcnss.mdt" | sha256sum -c -
-test -s "$ROOT/usr/lib/firmware/qcom/venus-1.8/venus.mbn"
+# MSM8916 Venus driver (6.18/7.4) requests this exact path. Acquire only
+# through APT's signed Debian package metadata, verify the upstream blob
+# (linux-firmware 20250410, VIDEO.VE.1.8-00109), retain its copyright.
+venus_rel=qcom/venus-1.8/venus.mbn
+venus_sha=f2089a12976b5c798a13742ff5bfea76521f114623c584052426ab0a5dc0870c
+test -s "$fw/$venus_rel"
 test -s "$ROOT/usr/share/doc/firmware-qcom-soc/copyright"
+echo "$venus_sha  $fw/$venus_rel" | sha256sum -c -
+# Record provenance and hash in both artifact ZIPs. License is also in rootfs.
+{
+  printf 'package=firmware-qcom-soc\n'
+  printf 'package_version=%s\n' "$(chroot "$ROOT" dpkg-query -W -f='${Version}' firmware-qcom-soc)"
+  printf 'source=https://packages.debian.org/trixie/firmware-qcom-soc\n'
+  printf 'upstream=https://git.kernel.org/pub/scm/linux/kernel/git/firmware/linux-firmware.git/tree/qcom/venus-1.8/venus.mbn?h=20250410\n'
+  printf 'firmware_version=VIDEO.VE.1.8-00109\n'
+  printf 'license=Redistributable; see firmware-qcom-soc.copyright (LICENSE.qcom and qcom/NOTICE.txt upstream)\n'
+  printf 'path=/usr/lib/firmware/%s\nsha256=%s\n' "$venus_rel" "$venus_sha"
+} > "$OUT/venus-firmware.txt"
+cp "$ROOT/usr/share/doc/firmware-qcom-soc/copyright" "$OUT/firmware-qcom-soc.copyright"
 # Debian defaults to its own signing key, which mainline cfg80211 does not trust.
 # Select the upstream db and its paired signature atomically (slave alternative).
 # Manual mode persists across package upgrades; resolve absolute links in chroot.
@@ -172,7 +189,16 @@ python3 "$BASE/scripts/make-debian-boot.py" "$KERNEL/Image.gz-dtb" "$OUT/probe-i
 # Physical USB serial rescue, tested on b8: read-only rootfs inspection.
 bash "$BASE/scripts/build-boot-rescue.sh" "$OUT/rescue-initrd.img" "$UUID" "$LABEL"
 python3 "$BASE/scripts/make-debian-boot.py" "$KERNEL/Image.gz-dtb" "$OUT/rescue-initrd.img" "$UUID" "$OUT/boot-usb-rescue.img" --probe --boot-mib "$BOOT_MIB"
+# Actual installed packages, including dependencies, from the staged rootfs.
+# Installed-Size is Debian package metadata (KiB), not disk usage after dpkg
+# path-exclusions. Keep legacy two-column inventory for existing tools.
 chroot "$ROOT" dpkg-query -W -f='${Package}\t${Version}\n' > "$OUT/packages.tsv"
+{
+  printf 'package\tarchitecture\tversion\tinstalled_size_kib\n'
+  chroot "$ROOT" dpkg-query -W -f='${db:Status-Abbrev}\t${binary:Package}\t${Architecture}\t${Version}\t${Installed-Size}\n' |
+    awk -F '\t' 'BEGIN {OFS="\t"} $1 ~ /^ii/ {print $2,$3,$4,$5}' | LC_ALL=C sort
+} > "$OUT/packages-installed.tsv"
+chroot "$ROOT" apt-mark showmanual | LC_ALL=C sort -u > "$OUT/packages-manual.txt"
 cp "$KERNEL"/{kernel-release.txt,build-info.txt,kernel.config,regdb-trusted-certs.pem,msm8916-jz03.dtb,Image.gz-dtb} "$OUT/"
 cp "$BASE/DEBIAN13.md" "$OUT/"
 cp "$BASE/scripts/inject-ssh-key.sh" "$BASE/scripts/set-root-password.sh" "$BASE/scripts/make-debian-boot.py" "$BASE/scripts/inject-firmware.sh" "$BASE/scripts/ext4-to-sparse.py" "$OUT/"
@@ -194,6 +220,10 @@ test "$(blkid -p -s UUID -o value "$IMG")" = "$UUID"
 debugfs -R "stat /boot/initrd.img-$REL" "$IMG"
 debugfs -R "cat /etc/apt/sources.list.d/debian.sources" "$IMG" | grep -q 'mirrors.aliyun.com'
 debugfs -R "stat /sbin/init" "$IMG"
+# Verify the exact firmware bytes actually stored in the final ext4.
+debugfs -R "dump -p /usr/lib/firmware/$venus_rel $ROOT/venus-image-check.mbn" "$IMG"
+echo "$venus_sha  $ROOT/venus-image-check.mbn" | sha256sum -c -
+rm -f "$ROOT/venus-image-check.mbn"
 # Android sparse is directly usable with fastboot, while the raw compressed copy
 # is retained for Linux/WSL, password injection and recovery tools.
 python3 "$BASE/scripts/ext4-to-sparse.py" "$IMG" "$OUT/rootfs.sparse.img"

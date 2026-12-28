@@ -1,6 +1,16 @@
-name: Build JZ03 Linux 6.18 LTS and 7.4 mainline
+name: Build JZ03 Linux 6.18 and 7.4 series
 on:
   workflow_dispatch:
+    inputs:
+      kernel_version:
+        description: 'Optional 6.18 / 7.4 series or exact X.Y.Z release; blank builds both latest'
+        required: false
+        type: string
+  workflow_call:
+    inputs:
+      kernel_version:
+        required: false
+        type: string
   push:
     branches: [main]
     paths:
@@ -15,15 +25,34 @@ concurrency:
   group: jz03-kernel-${{ github.ref }}
   cancel-in-progress: true
 jobs:
+  resolve:
+    runs-on: ubuntu-24.04
+    outputs:
+      matrix: ${{ steps.resolve.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts
+      - name: Resolve upstream stable releases
+        id: resolve
+        env:
+          KERNEL_VERSION: ${{ inputs.kernel_version || '' }}
+        run: |
+          python3 scripts/test-resolve-kernel.py
+          matrix=$(python3 scripts/resolve-kernel.py --matrix -- "$KERNEL_VERSION")
+          echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
+          printf '### Resolved kernel matrix\n\n```json\n%s\n```\n' "$matrix" >> "$GITHUB_STEP_SUMMARY"
   build:
-    name: ARM64 JZ03 ${{ matrix.kernel }} ${{ matrix.variant }}
+    needs: resolve
+    name: ARM64 JZ03 ${{ matrix.version }} ${{ matrix.variant }}
     strategy:
       fail-fast: false
-      matrix:
-        kernel: ['6.18.71', '7.4']
-        variant: [4g, nomodem]
+      matrix: ${{ fromJSON(needs.resolve.outputs.matrix) }}
     env:
-      KVER: ${{ matrix.kernel }}
+      KVER: ${{ matrix.version }}
+      RESOLVED_REPO: ${{ matrix.repo }}
+      RESOLVED_COMMIT: ${{ matrix.commit }}
       VARIANT: ${{ matrix.variant }}
       BUILD_NUMBER: ${{ github.run_number }}
       DIST_DIR: ${{ github.workspace }}/dist
@@ -52,7 +81,7 @@ jobs:
           bash -n scripts/verify-board.sh
           PYTHONPYCACHEPREFIX="$RUNNER_TEMP/pycache" python3 -m py_compile scripts/repack-boot.py
           bash scripts/build-kernel.sh --list-kernels
-      - name: Build pinned Linux and verify options
+      - name: Build resolved Linux and verify options
         run: |
           mkdir -p dist
           set -o pipefail
@@ -74,7 +103,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: jz03-${{ matrix.kernel }}-build-diagnostics-${{ matrix.variant }}-b${{ github.run_number }}
+          name: jz03-${{ matrix.version }}-build-diagnostics-${{ matrix.variant }}-b${{ github.run_number }}
           path: |
             build.log
             dist/kernel.config

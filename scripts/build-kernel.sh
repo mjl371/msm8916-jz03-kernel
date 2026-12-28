@@ -1,33 +1,49 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-2.0-only
-# Build a pinned JZ03 kernel: KVER selects 6.18.71 LTS or 7.4 mainline,
+# Build a JZ03 kernel: KVER selects a supported series or exact release,
 # VARIANT selects 4g or nomodem. Both dimensions can be built in one Actions run.
 set -euo pipefail
 BASE=$(cd "$(dirname "$0")/.." && pwd)
 if [[ ${1:-} == --list-kernels ]]; then
-  printf '%s\n' 6.18.71 7.4
+  printf '%s\n' 6.18 7.4
   exit 0
 fi
-KVER=${KVER:-6.18.71}
+KVER=${KVER:-6.18}
 VARIANT=${VARIANT:-4g}
 BUILD_NUMBER=${BUILD_NUMBER:-${GITHUB_RUN_NUMBER:-0}}
 case "$VARIANT" in 4g|nomodem) ;; *) echo "Expected 4g or nomodem" >&2; exit 2 ;; esac
 [[ $BUILD_NUMBER =~ ^[0-9]+$ ]] || { echo "Invalid build number" >&2; exit 2; }
 
-case "$KVER" in
-  6.18.71)
-    KREPO=https://github.com/gregkh/linux.git
-    EXPECTED=68322516d3972657bbf338e17fd1dcad276aa2ad
+# Resolve once before a matrix build and verify the fetched tag's commit.
+REQUESTED_KVER=$KVER
+if [[ -n ${RESOLVED_COMMIT:-} ]]; then
+  [[ $RESOLVED_COMMIT =~ ^[0-9a-f]{40}$ && $KVER =~ ^(6\.18|7\.4)(\.[1-9][0-9]*)?$ ]] || { echo "Invalid resolved version/commit" >&2; exit 2; }
+  [[ ${RESOLVED_REPO:-} == https://github.com/gregkh/linux.git || ${RESOLVED_REPO:-} == https://github.com/torvalds/linux.git ]] || { echo "Invalid resolved source" >&2; exit 2; }
+  SERIES=${KVER%.*}
+  case "$KVER" in 6.18|7.4) SERIES=$KVER ;; esac
+  KREPO=$RESOLVED_REPO
+  EXPECTED=$RESOLVED_COMMIT
+else
+  resolution=$(python3 "$BASE/scripts/resolve-kernel.py" --lines -- "$KVER")
+  mapfile -t resolved <<< "$resolution"
+  [[ ${#resolved[@]} == 4 ]]
+  SERIES=${resolved[0]}
+  KVER=${resolved[1]}
+  KREPO=${resolved[2]}
+  EXPECTED=${resolved[3]}
+fi
+echo "Building $KVER ($SERIES) at $EXPECTED from $KREPO"
+
+case "$SERIES" in
+  6.18)
     KVER_OVERLAY=""
     RENAME_CARVEOUTS=0
     ;;
   7.4)
-    KREPO=https://github.com/torvalds/linux.git
-    EXPECTED=87b69755cfd30f028f8f8822a7f1ea88036f7d88
     KVER_OVERLAY="$BASE/dts/jz03-7.4.dtsi"
     RENAME_CARVEOUTS=1
     ;;
-  *) echo "Unsupported KVER=$KVER (expected: $(bash "$0" --list-kernels | tr '\n' ' '))" >&2; exit 2 ;;
+  *) echo "Unsupported series=$SERIES (expected: $(bash "$0" --list-kernels | tr '\n' ' '))" >&2; exit 2 ;;
 esac
 
 suffix="-jz03-$VARIANT-b$BUILD_NUMBER"
@@ -48,7 +64,11 @@ fi
 if [[ ! -d "$SRC/.git" ]]; then
   git clone --depth=1 --single-branch --branch "v$KVER" "$KREPO" "$SRC"
 fi
-test "$(git -C "$SRC" rev-parse HEAD)" = "$EXPECTED"
+test "$(git -C "$SRC" rev-parse HEAD)" = "$EXPECTED" || {
+  echo "Source checkout does not match expected upstream commit $EXPECTED; use a fresh WORK_DIR" >&2
+  exit 1
+}
+test "$(git -C "$SRC" rev-parse "v$KVER^{commit}")" = "$EXPECTED"
 export KBUILD_BUILD_TIMESTAMP="$(git -C "$SRC" show -s --format=%cI HEAD)"
 # Verify the upstream delay before building: equivalent to OpenXPlay 5.15 fix 5d44ab9e2042.
 grep -F 'usleep_range(1000, 10000);' "$SRC/drivers/bluetooth/btqcomsmd.c"
@@ -135,6 +155,8 @@ dtc -I dtb -O dts "$DIST/msm8916-jz03.dtb" > "$DIST/msm8916-jz03.compiled.dts"
 tar -C "$STAGE" -czf "$DIST/linux-modules-$release.tar.gz" "lib/modules/$release"
 printf '%s\n' "$release" > "$DIST/kernel-release.txt"
 {
+  echo "requested_kernel=$REQUESTED_KVER"
+  echo "kernel_series=$SERIES"
   echo "kernel_version=$KVER"
   echo "source=${KREPO%.git}/tree/$EXPECTED"
   echo "build_config_source=https://github.com/msm8916-mainline/linux/blob/ea3a5c52f8f62f6464b6cdc06b700f0704f1c04a/arch/arm64/configs/msm8916_defconfig"
@@ -156,4 +178,7 @@ cp -r "$BASE/configs" "$BASE/dts" "$BASE/scripts" "$DIST/source-overlays/"
 cp "$SRC/COPYING" "$DIST/source-overlays/LINUX-COPYING"
 # Full corresponding source: upstream fixed git commit plus source-overlays/build script.
 (cd "$DIST"; find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS)
+if [[ -n ${GITHUB_STEP_SUMMARY:-} ]]; then
+  printf '### JZ03 kernel build\n- Release: %s\n- Upstream tag: v%s\n- Commit: %s\n- Source: %s\n' "$release" "$KVER" "$EXPECTED" "$KREPO" >> "$GITHUB_STEP_SUMMARY"
+fi
 echo "Built $release; artifacts in $DIST"

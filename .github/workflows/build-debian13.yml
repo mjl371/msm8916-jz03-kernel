@@ -10,6 +10,10 @@ on:
       - 'DEBIAN13.md'
   workflow_dispatch:
     inputs:
+      kernel_version:
+        description: 'Optional 6.18 / 7.4 series or exact X.Y.Z release; blank defaults to latest 7.4'
+        required: false
+        type: string
       rootfs_mib:
         description: 'Initial ext4 size in MiB (grows to verified root GPT capacity on first boot)'
         required: true
@@ -30,6 +34,27 @@ on:
         required: false
         type: string
 
+  workflow_call:
+    inputs:
+      kernel_version:
+        required: false
+        type: string
+      rootfs_mib:
+        required: false
+        default: '768'
+        type: string
+      rootfs_partlabel:
+        required: false
+        default: 'rootfs'
+        type: string
+      boot_partition_mib:
+        required: false
+        default: '64'
+        type: string
+      ssh_public_key:
+        required: false
+        type: string
+
 permissions:
   contents: read
 
@@ -39,7 +64,9 @@ concurrency:
 
 jobs:
   kernel:
-    name: Build pinned 7.4 JZ03 4G kernel
+    name: Build resolved JZ03 4G kernel
+    outputs:
+      release: ${{ steps.version.outputs.release }}
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
@@ -60,13 +87,20 @@ jobs:
           python3 scripts/test-debian-boot.py
       - name: Build kernel
         env:
-          KVER: 7.4
+          KVER: ${{ inputs.kernel_version || '7.4' }}
           VARIANT: 4g
           DIST_DIR: ${{ github.workspace }}/dist-kernel
-        run: bash scripts/build-kernel.sh
+        run: |
+          python3 scripts/test-resolve-kernel.py
+          bash scripts/build-kernel.sh
+      - name: Read actual kernel release
+        id: version
+        run: |
+          release=$(cat dist-kernel/kernel-release.txt)
+          echo "release=${release/-jz03-/-}" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v7
         with:
-          name: jz03-debian13-kernel
+          name: jz03-debian13-kernel-${{ steps.version.outputs.release }}
           path: dist-kernel/
           if-no-files-found: error
           retention-days: 30
@@ -85,7 +119,7 @@ jobs:
             dts
       - uses: actions/download-artifact@v8
         with:
-          name: jz03-debian13-kernel
+          name: jz03-debian13-kernel-${{ needs.kernel.outputs.release }}
           path: dist-kernel
       - name: Build Debian 13 image with signed packages
         env:
@@ -117,14 +151,14 @@ jobs:
           du -sh dist-fastboot dist-raw
       - uses: actions/upload-artifact@v7
         with:
-          name: jz03-debian13-arm64-4g-debug-b${{ github.run_number }}
+          name: jz03-debian13-arm64-${{ needs.kernel.outputs.release }}-debug
           path: dist-fastboot/
           compression-level: 6
           if-no-files-found: error
           retention-days: 30
       - uses: actions/upload-artifact@v7
         with:
-          name: jz03-debian13-arm64-4g-raw-b${{ github.run_number }}
+          name: jz03-debian13-arm64-${{ needs.kernel.outputs.release }}-raw
           path: dist-raw/
           compression-level: 0
           if-no-files-found: error

@@ -25,7 +25,7 @@ make -j"$(nproc)" TOOLCHAIN_PREFIX=arm-none-eabi- lk1st-msm8916 \
 b=build-lk1st-msm8916
 cp "$b/lk2nd/device/dts/msm8916/msm8916-jz03.dtb" "$out/jz03.dtb"
 dtc -I dtb -O dts "$out/jz03.dtb" -o "$out/compiled.dts"
-img="$out/aboot-jz03-lk1st-23.1-experimental.mbn"
+img="$out/aboot-jz03-lk1st-23.1.mbn"
 python3 "$tmp/qtestsign/qtestsign.py" aboot "$b/emmc_appsboot.mbn" -v3 -o "$img"
 arm-none-eabi-readelf -hl "$img" > "$out/elf.txt"
 cat "$out/elf.txt"
