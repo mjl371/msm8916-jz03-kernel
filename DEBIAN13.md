@@ -115,6 +115,8 @@ done
 
 如失败，保留 `uname -r`、`zcat /proc/config.gz | grep -E 'CONFIG_(NFT_REJECT|NF_REJECT)' `、`modprobe -n -v nft_reject_ipv4` 和 `journalctl -u NetworkManager` 输出。不要禁用 firewall 作为修复。
 
+<a id="release-install"></a>
+
 ## 准备与安装（必须先备份）
 
 1. 备份当前可启动的 boot 与 rootfs 到 PC，确认可恢复。**先确认分区实际容量**，例如原机执行 `lsblk -b -o NAME,SIZE,TYPE,PARTLABEL,FSTYPE`；fastboot 下检查 `fastboot getvar partition-size:rootfs`、`fastboot getvar partition-size:boot`。旧根分区若只有 512 MiB，768 MiB 镜像不能直接使用，不要删分区或强行刷。可修改 CI 的 ROOTFS_MIB（最小 768 MiB，必须容纳所有文件和余量）、或在完整备份后另行规划分区。
