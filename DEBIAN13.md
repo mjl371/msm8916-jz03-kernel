@@ -137,6 +137,45 @@ done
 本地构建入口：`sudo bash scripts/build-debian13.sh /path/to/kernel-artifact /path/to/empty-out`（原生 arm64、Debian trixie、安装 debootstrap、debian-archive-keyring、e2fsprogs、zstd、python3、openssh-client、util-linux、android-sdk-libsparse-utils、busybox-static、cpio、openssl、ca-certificates）。ROOTFS_PARTLABEL 默认 rootfs，BOOT_PARTITION_MIB 默认 64；实际 GPT 信息优先。ROOTFS_MIB 默认 768（范围 768–3373；需要容纳实际软件包）。可通过环境 SSH_PUBLIC_KEY 传入单个公钥。公共 CI 镜像不附带密码或密码哈希。下载、解压后，在 Linux/WSL 上执行 `sudo bash set-root-password.sh rootfs.ext4.img`，按提示输入密码两次，再刷入私有镜像。此操作在本机离线进行；不要分享修改后的镜像。也可等启动后通过 `adb shell passwd root` 设置密码。稳定使用时应更换强密码并关闭 USB root ADB。
 
 
+<a id="release-firmware"></a>
+
+## Release B20：保留和私下导入原机固件
+
+[Release 下载页](https://github.com/mjl371/msm8916-jz03-kernel/releases/tag/jz03-2026.12.29) 中 debug 与 raw 是同一 Debian 13 B20 系统，不是调试版与正式版的区别。debug 为 Fastboot sparse，raw 为 zstd 压缩的 ext4，二者均配有对应的 `boot.img`。维护者确认 B20 实机可运行；不同设备的安全启动、校准、实际 LTE 与视频编解码仍应自行验收。
+
+已内置：WCNSS APQ8016 2.x（`/usr/lib/firmware/updates/wcnss.mdt`）、Venus 1.8、签名 regulatory.db。基带运行需要同一设备的 MBA/完整 modem 分片与持久 NV；Wi-Fi 需要同一设备的 WLAN NV（路径见下）。先在 PC 上从本人原系统或原厂镜像备份中整理一个私有目录，结构示例：
+
+```text
+firmware/
+  mba.mbn
+  modem.mdt
+  modem.b00 ... modem.bXX   # 全部存在的配套片段，不是字面文件名
+  wcnss.mdt                 # 可选：原厂 WCNSS 完整回退组
+  wcnss.b00 ... wcnss.bXX
+  wlan/prima/
+    WCNSS_qcom_wlan_nv.bin
+    WCNSS_cfg.dat           # 如原设备存在
+    WCNSS_qcom_cfg.ini      # 如原设备存在
+```
+
+原系统通常在 `/usr/lib/firmware` 或 `/lib/firmware`（usrmerge 时为同处）。若从自己的 Android 备份提取，Linux 上将 modem FAT 使用 `mount -o loop,ro,nodev,nosuid,noexec modem.img /mnt/jz03-modem` 挂载；如有 persist ext4 备份，使用 `mount -o loop,ro,noload,nodev,nosuid,noexec persist.img /mnt/jz03-persist`。先创建挂载点，核对实际格式、逐个寻找上述文件，复制到私有目录，完成后卸载。不要将 modemst/fsg/fsc 混作 modem 可执行固件，也不要从其他型号复制校准数据。保留来源、文件名和各文件 SHA-256。
+
+推荐在 Linux/WSL 中使用 raw ZIP（需要 loop mount 支持）：
+
+```sh
+# 进入解压后的 raw 包目录，先核验未修改的原始产物
+sha256sum -c SHA256SUMS
+zstd -d rootfs.ext4.img.zst
+sudo bash inject-firmware.sh rootfs.ext4.img /path/to/private/firmware
+# 可选：为 Wi-Fi/USB SSH 注入自己的公钥
+# sudo bash inject-ssh-key.sh rootfs.ext4.img ~/.ssh/id_ed25519.pub
+e2fsck -fn rootfs.ext4.img
+python3 ext4-to-sparse.py rootfs.ext4.img rootfs-local.sparse.img
+sha256sum rootfs.ext4.img rootfs-local.sparse.img
+```
+
+修改后的 rootfs 与原 Release 校验值不同是正常现象，原 ZIP 的 SHA-256 校验仍须先通过。用 `fastboot -S 64M flash rootfs rootfs-local.sparse.img` 替代原始 sparse，再用同一个 B20 `boot.img` 临时启动，通过后才固化 boot。若没有 raw 注入环境，也可在原始 debug 镜像启动后经本地 USB ADB 私下补齐上述路径并重启。不要把任何含私有固件、私钥、密码、校准或设备标识的修改镜像上传公开 Release。
+
 ## WCNSS
 
 构建脚本从 Debian 包提取 `qcom/apq8016/wcnss.mbn`，以完整 ELF 安装到 `/usr/lib/firmware/updates/wcnss.mdt`。SHA-256 为 `8ca8f772198c85be50da4914f11982ff79e43abbcbc79283726d0208dbdc64c1`，不匹配时停止构建。内核优先查找 updates，离线注入和启动时导入的原厂分片仍保留在上一级目录。请保留本机的 `wlan/prima/WCNSS_qcom_wlan_nv.bin`，不要替换为开发板的 NV。

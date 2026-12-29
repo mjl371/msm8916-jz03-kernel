@@ -2,6 +2,49 @@
 
 [Actions](https://github.com/mjl371/msm8916-jz03-kernel/actions) 默认按 Linux **6.18 LTS** 和 **7.4 系列**的最新可用正式发行版进行构建。每个系列分别提供 4g 与 nomodem 两种变体；指定版本时只构建该系列所选版本。实际版本、上游提交和构建日期写入 `build-info.txt`，以产物内 `kernel-release.txt` 为准。详细的版本解析、回退、校验与本地编译命令见 [BUILD.md](BUILD.md)。
 
+## 下载与刷机（JZ03 V20）
+
+[2026.12.29 Release](https://github.com/mjl371/msm8916-jz03-kernel/releases/tag/jz03-2026.12.29) 提供 LK1ST 23.1 B9、Linux 6.18.71 / 7.4.0 B22（4g、nomodem）及 Debian 13 B20（7.4.0 4g）。维护者已确认 Debian 13 B20 实机可运行；B22 四种独立内核产物通过 CI，不代表所有组合都经过真机测试。Release 资产为原 Actions ZIP，附外层 SHA256SUMS，不受 Actions 构建清理影响。
+
+| 下载项 | 用途 |
+| --- | --- |
+| `jz03-lk1st-23.1-b9.zip` | 仅在需要更换且确认引导链兼容时使用；已可使用 LK1ST 的设备通常无需再刷 aboot |
+| `jz03-linux-*-b22.zip` | 已有 Debian 的内核升级；同版本模块、initramfs 与 boot 必须匹配，先临时启动 |
+| `jz03-debian13-arm64-7.4.0-4g-b20-debug.zip` | 推荐 Fastboot 全新安装，包含 `boot.img`、`rootfs.sparse.img`、诊断镜像 |
+| `jz03-debian13-arm64-7.4.0-4g-b20-raw.zip` | 同一系统的原始 ext4 zstd 镜像，用于私下加入校准/基带固件、SSH 公钥等 |
+| `jz03-debian13-kernel-7.4.0-4g-b20.zip` | 与 Debian B20 原装内核完全匹配的模块及源码元信息；不要用 B22 模块代替 |
+
+**首次安装先备份，确认设备型号、分区大小及独立恢复途径。** 保留 GPT、aboot、boot、rootfs 和设备专属 modemst1/modemst2/fsg/fsc、原厂固件等完整备份，存到 PC 私有目录。rootfs 备份应在离线或只读救援环境完成，不能把正在写入的文件系统直接当作一致快照。
+
+### 固件准备（重要）
+
+- 镜像已内置来自 Debian 签名软件包的 WCNSS APQ8016 2.x 和 Venus 1.8 固件、签名无线规则库及 Wi-Fi/蓝牙/蜂窝驱动。
+- **仍需自行保留本机原厂 Wi-Fi NV 校准文件及 4G 基带文件！** `mba.mbn`、`modem.mdt` 与配套 `modem.bXX` 位于 `/usr/lib/firmware/`；`wlan/prima/WCNSS_qcom_wlan_nv.bin` 及同板配套配置文件在 `/usr/lib/firmware/wlan/prima/`。必要时同时保留原厂 `wcnss.mdt` + `wcnss.bXX` 作为回退。不要混搭不同固件版本的片段或使用其他设备的校准/NV。
+- 原机有 modem FAT 分区时镜像可尝试只读导入可执行固件；已改为单 rootfs 的 JZ03 没有独立 modem FAT，**刷 rootfs 前务必从原系统或自己原厂备份提取固件**。否则可能出现 Wi-Fi/蓝牙不可用、蜂窝无法启动。具体私有注入命令见 [DEBIAN13.md](DEBIAN13.md#release-firmware)。Release 不附加设备专属校准、用户数据或私有系统备份。
+
+### Fastboot 安装速览
+
+1. 先下载外层 SHA256SUMS，核对 ZIP（Linux/WSL：`sha256sum -c SHA256SUMS --ignore-missing`；Windows：`Get-FileHash -Algorithm SHA256 <ZIP>` 对照清单），再解压并核对包内 SHA256SUMS。按住 Reset 上电进入 Fastboot，实机只亮红灯属于正常现象；以 `fastboot devices` 确认。若已经能正常进入 LK1ST Fastboot，跳过 aboot 刷写。首次更换 aboot 请先阅读 [LK1ST 注意事项](lk1st/README.md)，仅在确认安全启动兼容且有独立救援方式时执行 `fastboot flash aboot aboot-jz03-lk1st-23.1.mbn`。
+2. 核查 `fastboot getvar partition-size:rootfs` 与 `fastboot getvar partition-size:boot`；默认镜像展开为 768 MiB，boot 分区至少容纳实际镜像（已验证布局为 64 MiB）。不要为了刷机删除分区或修改 GPT。已有 Debian 的原 rootfs 会被覆盖。
+3. 若需注入本机固件优先下载 raw ZIP，按详细文档生成 `rootfs-local.sparse.img`。否则使用 debug ZIP 中的原始 sparse。两者选其一。备份完毕后在 Fastboot 执行：
+
+   ```sh
+   fastboot devices
+   fastboot -S 64M flash rootfs rootfs.sparse.img
+   # 若使用私下修改过的镜像，上一行改为 rootfs-local.sparse.img
+   fastboot boot boot.img
+   ```
+
+4. 实测临时启动正常、USB RNDIS/ADB 可用后，再重新进入 Fastboot，固化**同一份** boot：
+
+   ```sh
+   fastboot flash boot boot.img
+   fastboot reboot
+   ```
+
+5. 默认 USB 网段 `192.168.68.1/24`，Wi-Fi 开放热点 `JZ03` / `10.77.0.1/24`，两者独立，均自动 DHCP。镜像没有公开统一 root 密码，可使用 USB ADB `adb shell passwd root` 设置密码后 `ssh root@192.168.68.1`，Wi-Fi SSH 仅允许公钥；开放热点和 USB root ADB 仅适用于可信调试环境。检查 `uname -r`、`df -h /`、`nmcli device status`、`mmcli -L`。
+6. 若临时启动失败，不要固化 boot 或重复刷 aboot；使用救援/探针镜像定位，恢复同一备份的 rootfs 与 boot。如仅升级内核，保留原 boot 和旧模块即可回滚。完整步骤、raw 注入和故障排查见 [DEBIAN13.md](DEBIAN13.md#release-install)、[BUILD.md](BUILD.md)。
+
 ## LK1ST aboot 引导器
 
 [JZ03 引导器构建](lk1st/README.md) 由工作流 `Build JZ03 LK1ST aboot` 编译（修改 `lk1st/**` 或手动运行触发），产物包名为 `jz03-lk1st-23.1-b<流水号>`，内含 MBN、内嵌 DTB、反编译 DTS、ELF 信息、校验结果与 `SHA256SUMS`。
