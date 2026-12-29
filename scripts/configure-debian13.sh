@@ -256,7 +256,7 @@ address1=192.168.68.1/24
 method=disabled
 EOF
 chmod 0600 "$R/etc/NetworkManager/system-connections/jz03-usb.nmconnection"
-# Generate an open AP using the target Debian NetworkManager parser, without
+# Generate a WPA2/CCMP AP using the target Debian NetworkManager parser, without
 # starting NetworkManager in the build container or binding to a host device.
 # AP/STA share the JZ03 Wi-Fi radio; prefer a later user-created STA profile.
 chroot "$R" /usr/bin/nmcli --offline connection add type wifi ifname '*' \
@@ -264,6 +264,11 @@ chroot "$R" /usr/bin/nmcli --offline connection add type wifi ifname '*' \
   connection.autoconnect-priority -10 802-11-wireless.mode ap \
   802-11-wireless.band bg 802-11-wireless.channel 6 \
   802-11-wireless.cloned-mac-address permanent \
+  802-11-wireless-security.key-mgmt wpa-psk \
+  802-11-wireless-security.proto rsn \
+  802-11-wireless-security.pairwise ccmp \
+  802-11-wireless-security.group ccmp \
+  802-11-wireless-security.psk JZ038916 \
   ipv4.method shared ipv4.addresses 10.77.0.1/24 ipv6.method disabled \
   > "$R/etc/NetworkManager/system-connections/jz03-hotspot.nmconnection"
 chmod 0600 "$R/etc/NetworkManager/system-connections/jz03-hotspot.nmconnection"

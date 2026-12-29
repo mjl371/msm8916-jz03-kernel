@@ -42,7 +42,7 @@
    fastboot reboot
    ```
 
-5. 默认 USB 网段 `192.168.68.1/24`，Wi-Fi 开放热点 `JZ03` / `10.77.0.1/24`，两者独立，均自动 DHCP。镜像没有公开统一 root 密码，可使用 USB ADB `adb shell passwd root` 设置密码后 `ssh root@192.168.68.1`，Wi-Fi SSH 仅允许公钥；开放热点和 USB root ADB 仅适用于可信调试环境。检查 `uname -r`、`df -h /`、`nmcli device status`、`mmcli -L`。
+5. 默认 USB 网段 `192.168.68.1/24`，Wi-Fi 热点 `JZ03` / `10.77.0.1/24`（历史 B20 为开放热点；当前构建默认 WPA2-PSK，密码见下），两者独立，均自动 DHCP。镜像没有公开统一 root 密码，可使用 USB ADB `adb shell passwd root` 设置密码后 `ssh root@192.168.68.1`，Wi-Fi SSH 仅允许公钥；公开默认热点密码或开放热点、USB root ADB 仅适用于可信调试环境。检查 `uname -r`、`df -h /`、`nmcli device status`、`mmcli -L`。
 6. 若临时启动失败，不要固化 boot 或重复刷 aboot；使用救援/探针镜像定位，恢复同一备份的 rootfs 与 boot。如仅升级内核，保留原 boot 和旧模块即可回滚。完整步骤、raw 注入和故障排查见 [DEBIAN13.md](DEBIAN13.md#release-install)、[BUILD.md](BUILD.md)。
 
 ## LK1ST aboot 引导器
@@ -90,7 +90,9 @@ gh workflow run build-debian13.yml -f kernel_version=7.4.0 -f rootfs_mib=768
 
 ## Debian 13 镜像与硬件固件
 
-USB RNDIS 默认管理地址为 `192.168.68.1/24`，电脑自动获取同网段 DHCP 地址，使用 `ssh root@192.168.68.1` （需预设密码或公钥）。 默认 Wi-Fi 热点 `JZ03`（开放式、2.4 GHz），网关 `10.77.0.1/24`，自动 DHCP；Wi-Fi SSH 仅公钥认证。开放热点会允许附近设备连接及使用共享上网，仅在可信测试环境使用。
+USB RNDIS 默认管理地址为 `192.168.68.1/24`，电脑自动获取同网段 DHCP 地址，使用 `ssh root@192.168.68.1` （需预设密码或公钥）。 默认 Wi-Fi 热点 `JZ03`（WPA2-PSK/CCMP、2.4 GHz），网关 `10.77.0.1/24`，自动 DHCP；初始 8 位密码为 `JZ038916`，Wi-Fi SSH 仅公钥认证。默认密码随公共镜像发布，首次启动后建议改为自己的强密码。历史 B20/B23 为开放热点。
+
+系统默认时区 `Asia/Shanghai`（UTC+8），预装 `systemd-timesyncd` 并开机启用，使用[阿里云公网 NTP](https://help.aliyun.com/zh/ecs/user-guide/alibaba-cloud-ntp-server/)（联网后同步）。
 
 [Debian 13 构建流程](.github/workflows/build-debian13.yml) 默认从 Debian 的 `firmware-qcom-soc` 安装 APQ8016 WCNSS（`CNSS-PR-2-0-1-2-c1-00074`），并校验 SHA-256。仅更新内核 ZIP 不会替换现有系统的固件。JZ03 的 Wi-Fi 校准文件和 4G 基带固件仍需自行提供，详见[镜像说明与回退方法](DEBIAN13.md#wcnss)。
 
@@ -100,7 +102,7 @@ JZ03 在 6.18.71-4g-b18 上使用此版本后蓝牙配对成功。启动时基�
 
 - 内核编译环境：`build-essential`、`gcc-aarch64-linux-gnu`、`binutils-aarch64-linux-gnu`、`bc`、`bison`、`flex`、`libssl-dev`、`libelf-dev`、`device-tree-compiler`、`kmod`、`rsync`、`cpio`、`xz-utils`、`zstd`。
 - 镜像环境：`debootstrap`、`debian-archive-keyring`、`ca-certificates`、`e2fsprogs`、`util-linux`、`android-sdk-libsparse-utils`、`busybox-static`、`python3`、`openssl`、`openssh-client`。
-- rootfs 关键包：systemd、NetworkManager、BlueZ、ModemManager、rmtfs、QRTR/QMI、OpenSSH、adbd、nftables、v4l-utils、firmware-qcom-soc、wireless-regdb 等；常用工具包含 nano、vim-tiny、jq、wget、tcpdump、iperf3、htop、lsof、ca-certificates、rsync、unzip、zstd。完整逐项清单、来源、安装依赖及本地构建见 [DEBIAN13.md](DEBIAN13.md)，产物内 `packages-installed.tsv` 列出实际版本、架构和包大小，`packages-manual.txt` 记录手动安装标记。
+- rootfs 关键包：systemd、systemd-timesyncd、tzdata、NetworkManager、BlueZ、ModemManager、rmtfs、QRTR/QMI、OpenSSH、adbd、nftables、v4l-utils、firmware-qcom-soc、wireless-regdb 等；常用工具包含 nano、vim-tiny、jq、wget、tcpdump、iperf3、htop、lsof、ca-certificates、rsync、unzip、zstd。完整逐项清单、来源、安装依赖及本地构建见 [DEBIAN13.md](DEBIAN13.md)，产物内 `packages-installed.tsv` 列出实际版本、架构和包大小，`packages-manual.txt` 记录手动安装标记。
 - Venus 1.8：由已签名 Debian trixie `firmware-qcom-soc` 包提供，存于 `/usr/lib/firmware/qcom/venus-1.8/venus.mbn`。CI 校验输入固件和最终 ext4 文件内容的 SHA-256；两类 ZIP 附带 `venus-firmware.txt` 和包版权说明。详见 [Venus 固件说明](DEBIAN13.md#qualcomm-venus-18-视频固件)。内核 ZIP 不会自动修改现有系统中的固件；真机编解码仍需验证。
 
 ## Actions 自动清理

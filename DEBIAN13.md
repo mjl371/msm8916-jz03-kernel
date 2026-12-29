@@ -22,7 +22,7 @@
 
 ## 内置配置
 
-- Debian 13 trixie，systemd、NetworkManager、BlueZ、wireless-regdb（官方无线电规则数据库）、ModemManager、rmtfs、QRTR、QMI 工具、OpenSSH、Wi-Fi/USB/视频/按键诊断工具；不安装 Debian 通用内核以免错用。
+- Debian 13 trixie，systemd、systemd-timesyncd、tzdata、NetworkManager、BlueZ、wireless-regdb（官方无线电规则数据库）、ModemManager、rmtfs、QRTR、QMI 工具、OpenSSH、Wi-Fi/USB/视频/按键诊断工具；不安装 Debian 通用内核以免错用。
 - 已启用内核 NF_TABLES、NF_TABLES_INET（含 IPv4/IPv6）。b8 实机日志证实缺少 inet 支持导致防火墙启动失败并连带 SSH/ADB 不启动；仍保留失败时拒绝开启调试访问安全策略，不绕过防火墙。
 - B10 实机确认 NetworkManager 的 shared Wi-Fi/USB 创建 `nm-shared` nftables 转发规则时，`reject` 表达式因内核 CONFIG_NFT_REJECT 未启用而返回 ENOENT。此次补齐 NFT_REJECT core 与 IPv4/IPv6/inet 模块及 NF_REJECT_IPV4/6，同时编入 NetworkManager 会探测的 FTP/IRC/SIP/TFTP/PPTP/H.323 conntrack/NAT helpers（按需模块，不配置自动 helper 绑定；普通 NAT 不依赖这些协议 helper）。CI 在 olddefconfig 后严格核对 config，并核实实际安装的 .ko 文件；不会绕过防火墙。
 - B14 实机发现 Debian 默认规则库由 `benh@debian.org` 签名，上游内核仅信任随源码提供的证书。镜像构建时使用 `update-alternatives --set regulatory.db /lib/firmware/regulatory.db-upstream` 同步选择数据库及配套签名；内核显式要求签名并启用上游证书。CI 使用该内核实际源码提交导出的 `regdb-trusted-certs.pem` 验证实际 PKCS#7 签名，证书不匹配直接构建失败，不关闭签名校验。
@@ -37,7 +37,7 @@ Actions 先编译所选版本的 JZ03 4G 内核，再由 ARM64 原生 runner 的
 
 | 用途 | 明确安装的软件包（不含自动依赖） |
 | --- | --- |
-| 基础系统、存储、引导 | debootstrap minbase、ca-certificates、systemd-sysv、udev、dbus、kmod、initramfs-tools、e2fsprogs、dosfstools、sudo |
+| 基础系统、存储、引导 | debootstrap minbase、ca-certificates、systemd-sysv、systemd-timesyncd、tzdata、udev、dbus、kmod、initramfs-tools、e2fsprogs、dosfstools、sudo |
 | 网络和管理 | openssh-server、iproute2、iputils-ping、network-manager、dnsmasq-base、nftables、curl |
 | 无线及蜂窝 | bluez、iw、wireless-regdb、wpasupplicant、rfkill、modemmanager、libqmi-utils、qrtr-tools、rmtfs |
 | USB、视频、按键及固件 | adbd、usbutils、evtest、v4l-utils、firmware-qcom-soc（仅保留板级相关路径） |
@@ -85,7 +85,15 @@ v4l2-ctl -d /dev/video0 --list-formats
 
 ## 默认 Wi-Fi 热点
 
-首次启动 NetworkManager 自动启动 `jz03-hotspot`（SSID **JZ03**，2.4 GHz 信道 6，无加密）；网关 10.77.0.1/24，shared 模式自动提供 DHCP/NAT。USB RNDIS 独立使用 192.168.68.1/24。Wi-Fi 端 SSH 仍仅允许公钥认证，TCP ADB 保持禁用。**开放热点没有密码保护，附近设备可能使用共享蜂窝流量，请仅在可信环境开启。**
+首次启动 NetworkManager 自动启动 `jz03-hotspot`（SSID **JZ03**，2.4 GHz 信道 6，WPA2-PSK/CCMP，默认密码 **JZ038916**）；网关 10.77.0.1/24，shared 模式自动提供 DHCP/NAT。USB RNDIS 独立使用 192.168.68.1/24。Wi-Fi 端 SSH 仍仅允许公钥认证，TCP ADB 保持禁用。**默认密码是公开初始化密码，不是保密凭据；首次启动后应改为自己的强密码。历史 B20/B23 仍是开放热点。**
+
+需要修改默认热点密码时（从 USB SSH/ADB 连接执行，避免 Wi-Fi 断开影响管理）：
+
+```sh
+nmcli con mod jz03-hotspot wifi-sec.psk "<至少8位自己的密码>"
+nmcli con down jz03-hotspot
+nmcli con up jz03-hotspot
+```
 
 需要将 Wi-Fi 改为客户端模式时（同一无线芯片不能保证 AP 与 STA 共存），先保留 USB 管理连接，从 USB SSH 或 ADB 执行：
 
@@ -100,6 +108,23 @@ nmcli dev wifi list
 ```
 
 镜像打包时通过 Debian 自带 nmcli 离线生成连接，核对最终 ext4 配置及 Wi-Fi SSH 登录规则；实机启动仍要求 WCNSS 与板级校准文件可用。
+
+## 时区与 NTP 时间同步
+
+当前构建显式安装 `tzdata`、`systemd-timesyncd`（`wireless-regdb` 原已安装，继续保留内核签名校验）。默认时区 `Asia/Shanghai`（UTC+8），`/etc/localtime` 指向实际时区文件。开机自动运行 timesyncd，配置位于 `/etc/systemd/timesyncd.conf.d/90-jz03-aliyun.conf`。
+
+- NTP：`ntp.aliyun.com`、`ntp1.aliyun.com`、`ntp2.aliyun.com`。
+- 备用：`ntp3.aliyun.com`、`ntp4.aliyun.com`、`ntp5.aliyun.com`。
+- 来源：[阿里云公网 NTP 域名说明](https://help.aliyun.com/zh/ecs/user-guide/alibaba-cloud-ntp-server/)；同步需有 DNS 和 UDP 123 出站网络，不在构建容器中启动服务或调整宿主时钟。
+
+启动后连接互联网，再检查：
+
+```sh
+timedatectl
+timedatectl timesync-status
+systemctl status systemd-timesyncd
+journalctl -u systemd-timesyncd -b
+```
 
 ## shared 网络规则验证（新内核实机）
  

@@ -80,11 +80,11 @@ chroot "$ROOT" apt-get update
 tools=(nano vim-tiny jq wget tcpdump iperf3 htop lsof rsync unzip zstd)
 printf 'iperf3 iperf3/start_daemon boolean false\n' | chroot "$ROOT" debconf-set-selections
 chroot "$ROOT" env DEBIAN_FRONTEND=noninteractive apt-get install --no-install-recommends -y \
-  systemd-sysv udev dbus kmod initramfs-tools e2fsprogs dosfstools ca-certificates \
+  systemd-sysv systemd-timesyncd tzdata udev dbus kmod initramfs-tools e2fsprogs dosfstools ca-certificates \
   openssh-server iproute2 iputils-ping network-manager dnsmasq-base nftables \
   bluez iw wireless-regdb wpasupplicant rfkill modemmanager libqmi-utils qrtr-tools rmtfs adbd \
   firmware-qcom-soc usbutils evtest v4l-utils curl sudo "${tools[@]}"
-# Do not expose a persistent iperf3 test server on the open Wi-Fi hotspot.
+# Do not expose a persistent iperf3 test server on the Wi-Fi hotspot.
 if [[ -f "$ROOT/usr/lib/systemd/system/iperf3.service" || -f "$ROOT/lib/systemd/system/iperf3.service" ]]; then
   chroot "$ROOT" systemctl --root=/ disable iperf3.service
   if chroot "$ROOT" systemctl --root=/ is-enabled iperf3.service; then
@@ -92,10 +92,10 @@ if [[ -f "$ROOT/usr/lib/systemd/system/iperf3.service" || -f "$ROOT/lib/systemd/
     exit 1
   fi
 fi
-for pkg in "${tools[@]}" ca-certificates; do
+for pkg in "${tools[@]}" ca-certificates wireless-regdb systemd-timesyncd tzdata; do
   [[ $(chroot "$ROOT" dpkg-query -W -f='${Status}' "$pkg") == 'install ok installed' ]]
 done
-echo "Requested user tools verified installed: ${tools[*]} ca-certificates"
+echo "Requested user tools verified installed: ${tools[*]} ca-certificates wireless-regdb systemd-timesyncd tzdata"
 chroot "$ROOT" apt-get clean
 # The DT requests wcnss.mdt. Prefer the verified single ELF over any stock
 # split image in the firmware root, without overwriting private files.
@@ -163,8 +163,22 @@ EOF
 printf 'jz03\n' > "$ROOT/etc/hostname"
 printf '127.0.0.1 localhost\n127.0.1.1 jz03\n::1 localhost ip6-localhost ip6-loopback\n' > "$ROOT/etc/hosts"
 printf 'UUID=%s / ext4 defaults,noatime 0 1\n' "$UUID" > "$ROOT/etc/fstab"
-ln -sf /usr/share/zoneinfo/Asia/Shanghai "$ROOT/etc/localtime"
+# Ship a real UTC+8 timezone and the lightweight NTP client, not just a label.
+test -s "$ROOT/usr/share/zoneinfo/Asia/Shanghai"
+ln -sfn /usr/share/zoneinfo/Asia/Shanghai "$ROOT/etc/localtime"
 printf 'Asia/Shanghai\n' > "$ROOT/etc/timezone"
+install -d "$ROOT/etc/systemd/timesyncd.conf.d"
+cat > "$ROOT/etc/systemd/timesyncd.conf.d/90-jz03-aliyun.conf" <<'EOF'
+[Time]
+NTP=
+NTP=ntp.aliyun.com ntp1.aliyun.com ntp2.aliyun.com
+FallbackNTP=
+FallbackNTP=ntp3.aliyun.com ntp4.aliyun.com ntp5.aliyun.com
+EOF
+# Enable on the installed filesystem only; do not run NTP on the CI runner.
+chroot "$ROOT" systemctl --root=/ enable systemd-timesyncd.service
+chroot "$ROOT" systemctl --root=/ is-enabled systemd-timesyncd.service
+echo "Timezone and Alibaba Cloud NTP configured: Asia/Shanghai"
 mkdir -p "$ROOT/boot" "$ROOT/usr/local/sbin" "$ROOT/etc/initramfs-tools/conf.d" "$ROOT/root/.ssh"
 chmod 0700 "$ROOT/root/.ssh"
 tar --no-same-owner -xzf "$KERNEL/linux-modules-$REL.tar.gz" -C "$ROOT"
@@ -247,27 +261,37 @@ debugfs -R "cat /etc/apt/sources.list.d/debian.sources" "$IMG" | grep -q 'mirror
 debugfs -R "stat /sbin/init" "$IMG"
 # Verify the requested tools are also recorded as installed in the delivered image.
 debugfs -R "dump /var/lib/dpkg/status $ROOT/image-dpkg-status" "$IMG"
-for pkg in "${tools[@]}" ca-certificates; do
+for pkg in "${tools[@]}" ca-certificates wireless-regdb systemd-timesyncd tzdata; do
   awk -v name="$pkg" 'BEGIN {RS=""; FS="\n"} {p=0; ok=0; for (i=1;i<=NF;i++) {if ($i == "Package: " name) p=1; if ($i == "Status: install ok installed") ok=1} if (p && ok) found=1} END {exit !found}' "$ROOT/image-dpkg-status"
 done
 rm -f "$ROOT/image-dpkg-status"
 echo "Requested user tools verified in final rootfs"
+# Check the delivered timezone, service enable link and NTP sources.
+debugfs -R "cat /etc/timezone" "$IMG" | grep -Fxq 'Asia/Shanghai'
+debugfs -R "stat /etc/localtime" "$IMG" | grep -Fq 'Fast link dest: "/usr/share/zoneinfo/Asia/Shanghai"'
+debugfs -R "stat /etc/systemd/system/sysinit.target.wants/systemd-timesyncd.service" "$IMG" | grep -Fq 'systemd-timesyncd.service'
+ntp_config=$(debugfs -R "cat /etc/systemd/timesyncd.conf.d/90-jz03-aliyun.conf" "$IMG")
+for line in '[Time]' 'NTP=' 'NTP=ntp.aliyun.com ntp1.aliyun.com ntp2.aliyun.com' 'FallbackNTP=' 'FallbackNTP=ntp3.aliyun.com ntp4.aliyun.com ntp5.aliyun.com'; do
+  grep -Fxq "$line" <<< "$ntp_config"
+done
+echo "Timezone and Alibaba Cloud NTP verified in rootfs: Asia/Shanghai, systemd-timesyncd enabled"
 # Confirm all three USB management settings in the delivered filesystem.
 debugfs -R "cat /etc/NetworkManager/system-connections/jz03-usb.nmconnection" "$IMG" | grep -Fxq 'address1=192.168.68.1/24'
 debugfs -R "cat /etc/jz03-debug.nft" "$IMG" | grep -Fxq '    iifname != "usb0" ip daddr 192.168.68.1 tcp dport 22 drop'
 debugfs -R "cat /etc/ssh/sshd_config" "$IMG" | grep -Fxq 'Match User root Address 192.168.68.0/24 LocalAddress 192.168.68.1'
 echo "USB management defaults verified in rootfs: 192.168.68.1/24"
-# Confirm the final ext4 contains the generated open Wi-Fi access point.
+# Confirm the final ext4 contains the generated WPA2/CCMP Wi-Fi access point.
 hotspot=$(debugfs -R "cat /etc/NetworkManager/system-connections/jz03-hotspot.nmconnection" "$IMG")
-for line in 'id=jz03-hotspot' 'autoconnect-priority=-10' 'ssid=JZ03' 'mode=ap' 'band=bg' 'channel=6' 'method=shared' 'address1=10.77.0.1/24' 'method=disabled'; do
+for line in 'id=jz03-hotspot' 'autoconnect-priority=-10' 'ssid=JZ03' 'mode=ap' 'band=bg' 'channel=6' 'method=shared' 'address1=10.77.0.1/24' 'method=disabled' '[wifi-security]' 'key-mgmt=wpa-psk' 'proto=rsn;' 'pairwise=ccmp;' 'group=ccmp;' 'psk=JZ038916'; do
   grep -Fxq "$line" <<< "$hotspot"
 done
 # NetworkManager may omit autoconnect=true (its default); reject false.
-if grep -Eq '^autoconnect=false$|^\[wifi-security\]$|^\[802-11-wireless-security\]$|^key-mgmt=' <<< "$hotspot"; then
-  echo "Expected auto-start open Wi-Fi access point" >&2
+if grep -Fxq 'autoconnect=false' <<< "$hotspot"; then
+  echo "Expected auto-start WPA2 Wi-Fi access point" >&2
   exit 1
 fi
-echo "Wi-Fi hotspot defaults verified in rootfs: JZ03 (open), 10.77.0.1/24"
+debugfs -R "stat /etc/NetworkManager/system-connections/jz03-hotspot.nmconnection" "$IMG" | grep -Eq 'Mode:[[:space:]]+0600'
+echo "Wi-Fi hotspot defaults verified in rootfs: JZ03 (WPA2-PSK/CCMP), 10.77.0.1/24"
 # Verify the exact firmware bytes actually stored in the final ext4.
 debugfs -R "dump -p /usr/lib/firmware/$venus_rel $ROOT/venus-image-check.mbn" "$IMG"
 echo "$venus_sha  $ROOT/venus-image-check.mbn" | sha256sum -c -
