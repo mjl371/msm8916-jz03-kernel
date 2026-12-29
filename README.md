@@ -63,7 +63,7 @@
 
 ### 手动指定内核版本
 
-在 Actions 中选择内核工作流或 Debian 13 工作流，点击 **Run workflow**。可选 `kernel_version` 留空时，内核工作流编译两个系列的最新正式版，Debian 镜像默认 7.4 最新版；输入 `6.18` 或 `7.4` 仅选择相应系列的最新正式版，输入完整版本号（例如 `6.18.71` 或 `7.4.0`）则精确选择该版本。不支持其他系列、RC 或任意分支，且未找到指定 tag 时直接失败，不静默改用别的版本。
+在 Actions 中选择内核工作流或 Debian 13 工作流，点击 **Run workflow**。可选 `kernel_version` 留空时，内核工作流编译两个系列的最新正式版，Debian 镜像默认同时构建两个系列的最新正式版（均为 4g）；输入 `6.18` 或 `7.4` 仅选择相应系列的最新正式版，输入完整版本号（例如 `6.18.71` 或 `7.4.0`）则精确选择该版本。不支持其他系列、RC 或任意分支，且未找到指定 tag 时直接失败，不静默改用别的版本。
 
 ```bash
 gh workflow run build-kernel.yml -f kernel_version=6.18.71
@@ -94,13 +94,13 @@ USB RNDIS 默认管理地址为 `192.168.68.1/24`，电脑自动获取同网段 
 
 [Debian 13 构建流程](.github/workflows/build-debian13.yml) 默认从 Debian 的 `firmware-qcom-soc` 安装 APQ8016 WCNSS（`CNSS-PR-2-0-1-2-c1-00074`），并校验 SHA-256。仅更新内核 ZIP 不会替换现有系统的固件。JZ03 的 Wi-Fi 校准文件和 4G 基带固件仍需自行提供，详见[镜像说明与回退方法](DEBIAN13.md#wcnss)。
 
-JZ03 在 6.18.71-4g-b18 上使用此版本后蓝牙配对成功。启动时基带曾报 `coex_interface.c:530`，自动恢复后实测可通过 LTE 联网。Debian 13 镜像默认使用 7.4 系列最新正式版，仍需单独验证。
+JZ03 在 6.18.71-4g-b18 上使用此版本后蓝牙配对成功。启动时基带曾报 `coex_interface.c:530`，自动恢复后实测可通过 LTE 联网。Debian 13 B20（7.4.0 4g）已实机运行；后续默认同时构建 6.18 与 7.4 系列 4g 镜像，各版本仍需单独验证。
 
 ### 关键软件包和 Venus 固件
 
 - 内核编译环境：`build-essential`、`gcc-aarch64-linux-gnu`、`binutils-aarch64-linux-gnu`、`bc`、`bison`、`flex`、`libssl-dev`、`libelf-dev`、`device-tree-compiler`、`kmod`、`rsync`、`cpio`、`xz-utils`、`zstd`。
 - 镜像环境：`debootstrap`、`debian-archive-keyring`、`ca-certificates`、`e2fsprogs`、`util-linux`、`android-sdk-libsparse-utils`、`busybox-static`、`python3`、`openssl`、`openssh-client`。
-- rootfs 关键包：systemd、NetworkManager、BlueZ、ModemManager、rmtfs、QRTR/QMI、OpenSSH、adbd、nftables、v4l-utils、firmware-qcom-soc、wireless-regdb 等。完整逐项清单、来源、安装依赖及本地构建见 [DEBIAN13.md](DEBIAN13.md)，产物内 `packages-installed.tsv` 列出实际版本、架构和包大小，`packages-manual.txt` 记录手动安装标记。
+- rootfs 关键包：systemd、NetworkManager、BlueZ、ModemManager、rmtfs、QRTR/QMI、OpenSSH、adbd、nftables、v4l-utils、firmware-qcom-soc、wireless-regdb 等；常用工具包含 nano、vim-tiny、jq、wget、tcpdump、iperf3、htop、lsof、ca-certificates、rsync、unzip、zstd。完整逐项清单、来源、安装依赖及本地构建见 [DEBIAN13.md](DEBIAN13.md)，产物内 `packages-installed.tsv` 列出实际版本、架构和包大小，`packages-manual.txt` 记录手动安装标记。
 - Venus 1.8：由已签名 Debian trixie `firmware-qcom-soc` 包提供，存于 `/usr/lib/firmware/qcom/venus-1.8/venus.mbn`。CI 校验输入固件和最终 ext4 文件内容的 SHA-256；两类 ZIP 附带 `venus-firmware.txt` 和包版权说明。详见 [Venus 固件说明](DEBIAN13.md#qualcomm-venus-18-视频固件)。内核 ZIP 不会自动修改现有系统中的固件；真机编解码仍需验证。
 
 ## Actions 自动清理

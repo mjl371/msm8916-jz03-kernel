@@ -1,6 +1,6 @@
 # JZ03 Debian 13 ARM64 4G 镜像（USB root 调试版）
 
-基于 JZ03 4G (实体 SIM) 适配重新编译内核（默认 7.4 系列最新稳定标签，可选 6.18 系列或指定版本）、构建全新 Debian 13 trixie ARM64 最小系统，而不是升级/复制旧 OpenStick 系统。内核变更后仍须实机验证。此分支的 CI 不会操作任何真实设备。
+基于 JZ03 4G (实体 SIM) 适配重新编译内核（默认同时构建 6.18 和 7.4 系列最新稳定标签的 4G 镜像，可选单个系列或精确版本）、构建全新 Debian 13 trixie ARM64 最小系统，而不是升级/复制旧 OpenStick 系统。内核变更后仍须实机验证。此分支的 CI 不会操作任何真实设备。
 
 ## 实测 GPT
 
@@ -41,6 +41,9 @@ Actions 先编译所选版本的 JZ03 4G 内核，再由 ARM64 原生 runner 的
 | 网络和管理 | openssh-server、iproute2、iputils-ping、network-manager、dnsmasq-base、nftables、curl |
 | 无线及蜂窝 | bluez、iw、wireless-regdb、wpasupplicant、rfkill、modemmanager、libqmi-utils、qrtr-tools、rmtfs |
 | USB、视频、按键及固件 | adbd、usbutils、evtest、v4l-utils、firmware-qcom-soc（仅保留板级相关路径） |
+| 常用工具 | nano、vim-tiny、jq、wget、tcpdump、iperf3、htop、lsof、ca-certificates、rsync、unzip、zstd |
+
+本次工具包扩充使用 B20 的真实 dpkg 状态和 Debian trixie ARM64 源模拟安装（2026-12-29，禁用 recommends）：新增 19 个包、升级 libzstd1，额外占用约 19.6 MB（18.7 MiB），软件下载约 6.1 MB。ca-certificates 已存在。初始 ext4 仍为 768 MiB；实际压缩 ZIP 大小以 Actions 为准。iperf3 默认不启动后台服务，需要测速时手动运行。
 
 每次构建产生的 **实际清单** 随两个 ZIP 分发，而不是把可变 Debian 版本号写死到 README：
 
@@ -134,7 +137,7 @@ done
 
 ## CI
 
-分支 main 推送相关文件时触发；也可在 Actions 手动运行。kernel_version 默认为 7.4（自动选该系列最新稳定标签），可选 6.18、7.4 或准确三段式版本（如 6.18.0、7.4.0）；产物名称含实际内核版本与构建号。可通过修改/提交配置重新构建。构建使用 GitHub 托管 arm64 runner/native Debian trixie 容器生成 rootfs，前置 x86_64 job 解析并编译选定版本的 JZ03 4g 内核。最终产物经过 SHA256、Android boot 双模式测试、几何校验、ext4 e2fsck、实际分配块比对和非零陈旧空闲块模拟测试；未执行硬件测试。镜像源依据 [阿里云 Debian 镜像](https://developer.aliyun.com/mirror/debian/) 与 [Debian Security 镜像](https://developer.aliyun.com/mirror/debian-security/)。
+分支 main 推送相关文件时触发；也可在 Actions 手动运行。kernel_version 留空默认同时构建 6.18 和 7.4 最新稳定标签（均为 4g），可选 6.18、7.4 或准确三段式版本（如 6.18.0、7.4.0）；产物名称含实际内核版本与构建号。可通过修改/提交配置重新构建。每个系列独立生成匹配的内核包、debug ZIP、raw ZIP，不跨版本复用 initramfs 或模块。构建使用 GitHub 托管 arm64 runner/native Debian trixie 容器生成 rootfs，前置 x86_64 job 解析并编译选定版本的 JZ03 4g 内核。最终产物经过 SHA256、Android boot 双模式测试、几何校验、ext4 e2fsck、实际分配块比对和非零陈旧空闲块模拟测试；未执行硬件测试。镜像源依据 [阿里云 Debian 镜像](https://developer.aliyun.com/mirror/debian/) 与 [Debian Security 镜像](https://developer.aliyun.com/mirror/debian-security/)。
 
 本地构建入口：`sudo bash scripts/build-debian13.sh /path/to/kernel-artifact /path/to/empty-out`（原生 arm64、Debian trixie、安装 debootstrap、debian-archive-keyring、e2fsprogs、zstd、python3、openssh-client、util-linux、android-sdk-libsparse-utils、busybox-static、cpio、openssl、ca-certificates）。ROOTFS_PARTLABEL 默认 rootfs，BOOT_PARTITION_MIB 默认 64；实际 GPT 信息优先。ROOTFS_MIB 默认 768（范围 768–3373；需要容纳实际软件包）。可通过环境 SSH_PUBLIC_KEY 传入单个公钥。公共 CI 镜像不附带密码或密码哈希。下载、解压后，在 Linux/WSL 上执行 `sudo bash set-root-password.sh rootfs.ext4.img`，按提示输入密码两次，再刷入私有镜像。此操作在本机离线进行；不要分享修改后的镜像。也可等启动后通过 `adb shell passwd root` 设置密码。稳定使用时应更换强密码并关闭 USB root ADB。
 

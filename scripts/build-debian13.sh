@@ -75,11 +75,27 @@ path-include=/usr/lib/firmware/qcom/a300_*
 path-include=/usr/lib/firmware/qcom/a330_*
 EOF
 chroot "$ROOT" apt-get update
+# Install the requested CLI tools without recommended packages (ca-certificates
+# is already part of minbase initialization and the base package set).
+tools=(nano vim-tiny jq wget tcpdump iperf3 htop lsof rsync unzip zstd)
+printf 'iperf3 iperf3/start_daemon boolean false\n' | chroot "$ROOT" debconf-set-selections
 chroot "$ROOT" env DEBIAN_FRONTEND=noninteractive apt-get install --no-install-recommends -y \
   systemd-sysv udev dbus kmod initramfs-tools e2fsprogs dosfstools ca-certificates \
   openssh-server iproute2 iputils-ping network-manager dnsmasq-base nftables \
   bluez iw wireless-regdb wpasupplicant rfkill modemmanager libqmi-utils qrtr-tools rmtfs adbd \
-  firmware-qcom-soc usbutils evtest v4l-utils curl sudo
+  firmware-qcom-soc usbutils evtest v4l-utils curl sudo "${tools[@]}"
+# Do not expose a persistent iperf3 test server on the open Wi-Fi hotspot.
+if [[ -f "$ROOT/usr/lib/systemd/system/iperf3.service" || -f "$ROOT/lib/systemd/system/iperf3.service" ]]; then
+  chroot "$ROOT" systemctl --root=/ disable iperf3.service
+  if chroot "$ROOT" systemctl --root=/ is-enabled iperf3.service; then
+    echo "iperf3 service must not be enabled by default" >&2
+    exit 1
+  fi
+fi
+for pkg in "${tools[@]}" ca-certificates; do
+  [[ $(chroot "$ROOT" dpkg-query -W -f='${Status}' "$pkg") == 'install ok installed' ]]
+done
+echo "Requested user tools verified installed: ${tools[*]} ca-certificates"
 chroot "$ROOT" apt-get clean
 # The DT requests wcnss.mdt. Prefer the verified single ELF over any stock
 # split image in the firmware root, without overwriting private files.
@@ -216,10 +232,26 @@ IMG="$OUT/rootfs.ext4.img"
 truncate -s "${SIZE}M" "$IMG"
 mkfs.ext4 -F -b 4096 -E lazy_itable_init=0,lazy_journal_init=0 -m 1 -L jz03-rootfs -U "$UUID" -d "$ROOT" "$IMG"
 e2fsck -fn "$IMG"
+# Report actual allocated and free blocks, including ext4 metadata, so
+# changes in image payload can be compared independently of fixed raw capacity.
+read -r blocks free blocksize < <(LC_ALL=C dumpe2fs -h "$IMG" 2>/dev/null | awk '
+  /^Block count:/ {b=$3}
+  /^Free blocks:/ {f=$3}
+  /^Block size:/ {s=$3}
+  END {if (b && s && f >= 0) print b, f, s; else exit 1}')
+[[ $blocks =~ ^[0-9]+$ && $free =~ ^[0-9]+$ && $blocksize =~ ^[0-9]+$ ]] && (( blocks >= free && blocksize > 0 ))
+printf 'rootfs_allocated_bytes=%s\nrootfs_free_bytes=%s\n' "$(((blocks-free)*blocksize))" "$((free*blocksize))" | tee -a "$OUT/image-info.txt"
 test "$(blkid -p -s UUID -o value "$IMG")" = "$UUID"
 debugfs -R "stat /boot/initrd.img-$REL" "$IMG"
 debugfs -R "cat /etc/apt/sources.list.d/debian.sources" "$IMG" | grep -q 'mirrors.aliyun.com'
 debugfs -R "stat /sbin/init" "$IMG"
+# Verify the requested tools are also recorded as installed in the delivered image.
+debugfs -R "dump /var/lib/dpkg/status $ROOT/image-dpkg-status" "$IMG"
+for pkg in "${tools[@]}" ca-certificates; do
+  awk -v name="$pkg" 'BEGIN {RS=""; FS="\n"} {p=0; ok=0; for (i=1;i<=NF;i++) {if ($i == "Package: " name) p=1; if ($i == "Status: install ok installed") ok=1} if (p && ok) found=1} END {exit !found}' "$ROOT/image-dpkg-status"
+done
+rm -f "$ROOT/image-dpkg-status"
+echo "Requested user tools verified in final rootfs"
 # Confirm all three USB management settings in the delivered filesystem.
 debugfs -R "cat /etc/NetworkManager/system-connections/jz03-usb.nmconnection" "$IMG" | grep -Fxq 'address1=192.168.68.1/24'
 debugfs -R "cat /etc/jz03-debug.nft" "$IMG" | grep -Fxq '    iifname != "usb0" ip daddr 192.168.68.1 tcp dport 22 drop'

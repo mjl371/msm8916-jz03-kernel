@@ -11,7 +11,7 @@ on:
   workflow_dispatch:
     inputs:
       kernel_version:
-        description: 'Optional 6.18 / 7.4 series or exact X.Y.Z release; blank defaults to latest 7.4'
+        description: 'Optional 6.18 / 7.4 series or exact X.Y.Z release; blank builds both latest 4G versions'
         required: false
         type: string
       rootfs_mib:
@@ -63,10 +63,32 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  kernel:
-    name: Build resolved JZ03 4G kernel
+  resolve:
+    runs-on: ubuntu-24.04
     outputs:
-      release: ${{ steps.version.outputs.release }}
+      matrix: ${{ steps.resolve.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts
+      - name: Resolve both stable series (4G only)
+        id: resolve
+        env:
+          KERNEL_VERSION: ${{ inputs.kernel_version || '' }}
+        run: |
+          set -o pipefail
+          python3 scripts/test-resolve-kernel.py
+          matrix=$(python3 scripts/resolve-kernel.py --matrix -- "$KERNEL_VERSION" |
+            python3 -c 'import json, sys; rows = [r for r in json.load(sys.stdin)["include"] if r["variant"] == "4g"]; assert rows; print(json.dumps({"include": [dict(r, release_version=r["version"] if r["version"].count(".") == 2 else r["version"] + ".0") for r in rows]}))')
+          echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
+          printf '### Resolved Debian 13 4G matrix\n\n```json\n%s\n```\n' "$matrix" >> "$GITHUB_STEP_SUMMARY"
+  kernel:
+    needs: resolve
+    name: Build JZ03 Linux ${{ matrix.release_version }} 4G kernel
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.resolve.outputs.matrix) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
@@ -87,7 +109,10 @@ jobs:
           python3 scripts/test-debian-boot.py
       - name: Build kernel
         env:
-          KVER: ${{ inputs.kernel_version || '7.4' }}
+          KVER: ${{ matrix.version }}
+          RESOLVED_REPO: ${{ matrix.repo }}
+          RESOLVED_COMMIT: ${{ matrix.commit }}
+          BUILD_NUMBER: ${{ github.run_number }}
           VARIANT: 4g
           DIST_DIR: ${{ github.workspace }}/dist-kernel
         run: |
@@ -97,6 +122,7 @@ jobs:
         id: version
         run: |
           release=$(cat dist-kernel/kernel-release.txt)
+          test "$release" = "${{ matrix.release_version }}-jz03-4g-b${{ github.run_number }}"
           echo "release=${release/-jz03-/-}" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v7
         with:
@@ -106,8 +132,14 @@ jobs:
           retention-days: 30
 
   rootfs:
-    name: Debian 13 native ARM64 image and boot filesystem
-    needs: kernel
+    name: Debian 13 Linux ${{ matrix.release_version }} 4G ARM64 image
+    needs: [resolve, kernel]
+    # Matrix outputs from kernel jobs are not shared: select by resolved release.
+    # Allow a matching successful kernel to continue even if its sibling fails.
+    if: ${{ !cancelled() && needs.resolve.result == 'success' }}
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.resolve.outputs.matrix) }}
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 90
     steps:
@@ -119,8 +151,10 @@ jobs:
             dts
       - uses: actions/download-artifact@v8
         with:
-          name: jz03-debian13-kernel-${{ needs.kernel.outputs.release }}
+          name: jz03-debian13-kernel-${{ matrix.release_version }}-4g-b${{ github.run_number }}
           path: dist-kernel
+      - name: Check matching kernel release
+        run: test "$(cat dist-kernel/kernel-release.txt)" = "${{ matrix.release_version }}-jz03-4g-b${{ github.run_number }}"
       - name: Build Debian 13 image with signed packages
         env:
           ROOTFS_MIB: ${{ inputs.rootfs_mib || '768' }}
@@ -151,14 +185,14 @@ jobs:
           du -sh dist-fastboot dist-raw
       - uses: actions/upload-artifact@v7
         with:
-          name: jz03-debian13-arm64-${{ needs.kernel.outputs.release }}-debug
+          name: jz03-debian13-arm64-${{ matrix.release_version }}-4g-b${{ github.run_number }}-debug
           path: dist-fastboot/
           compression-level: 6
           if-no-files-found: error
           retention-days: 30
       - uses: actions/upload-artifact@v7
         with:
-          name: jz03-debian13-arm64-${{ needs.kernel.outputs.release }}-raw
+          name: jz03-debian13-arm64-${{ matrix.release_version }}-4g-b${{ github.run_number }}-raw
           path: dist-raw/
           compression-level: 0
           if-no-files-found: error

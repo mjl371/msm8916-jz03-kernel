@@ -40,7 +40,7 @@
 
 ## 内核版本选择
 
-- Blank input: kernel workflow resolves both supported series; Debian workflow resolves 7.4.
+- Blank input: kernel workflow resolves both supported series; Debian workflow resolves both supported series, 4g only.
 - `6.18` or `7.4`: resolve latest stable numeric tag in that series.
 - `6.18.71`, `7.4.2`: request that exact upstream release (must exist). Use
   `6.18.0` / `7.4.0` for the initial tag `v6.18` / `v7.4`.
@@ -69,7 +69,7 @@ selection may change on the next run.
 
 
 ## GitHub Actions
-`main` 推送或手工触发时，`.github/workflows/build-kernel.yml` 默认先解析两个系列，再展开 4g / nomodem 矩阵。Debian 13 默认选择 7.4 系列最新版本（4g），两者均支持 workflow_dispatch 和 workflow_call 的可选 `kernel_version` 参数。构建产物包含：
+`main` 推送或手工触发时，`.github/workflows/build-kernel.yml` 默认先解析两个系列，再展开 4g / nomodem 矩阵。Debian 13 默认同时选择两个系列最新正式版本（均为 4g），两者均支持 workflow_dispatch 和 workflow_call 的可选 `kernel_version` 参数。构建产物包含：
 - Image / Image.gz / Image.gz-dtb；
 - msm8916-jz03.dtb 与反编译 DTS；
 - linux-modules-<kernelrelease>.tar.gz、kernel.config、kernel-release.txt、build-info.txt、SHA256SUMS；
