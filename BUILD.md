@@ -118,3 +118,92 @@ repack-boot.py 仅支持无签名、无独立 DT/second、标准 v0、gzip 单 F
 - 用户当前 Debian boot 的 ARM64 gzip + 单追加 DTB、v0 2048 page、kernel load 0x80080000、ramdisk 0x82000000、tags 0x81e00000。原 ramdisk 含旧内核模块，必须新生成匹配内核 initramfs，或在确认根盘驱动和文件系统内置后用临时无 ramdisk 镜像作独立测试。用户的完整 boot 和配置不提交到公开仓库。
 
 GPL-2.0-only：内核、设备树与配置源见固定上游和本仓库。
+
+### WCN3620 Wi-Fi stability candidate (2026-12-31)
+
+Both Linux series apply the same context-checked driver patch,
+`scripts/patches/wcn36xx-jz03-stability.patch`. CI checks the actual
+packaged module and exports its parameter list and patch SHA-256.
+This is not a claim that JZ03's disconnections have been fixed on hardware.
+
+Sources:
+
+- [OpenWrt 478: disable WCN3620 station powersave](https://github.com/akbar-npj/msm8916-openwrt/blob/6ad7f7f4c9233caa8fbc95405c3ba8b01bc9a375/openwrt-overlay/package/kernel/mac80211/patches/ath/478-wcn36xx-disable-wcn3620-powersave.patch).
+  The firmware may park until an SMD transaction wakes the radio. The OpenWrt
+  project documents JZ02/UFI003 symptoms, but its power-save patch is a candidate.
+- [Upstream WCN3620 packet-loss patch v2](https://lore.kernel.org/linux-wireless/20261220-wcn36xx-wcn3620-v2-1-24904fad@gmail.com/),
+  authored by Reandy Nur Haqi: separate 46-element WCN3620 HAL config with
+  dynamic rate-adaptation start disabled (0) and Bluetooth coexistence mode 2
+  (PTA only). Android Redmi 4A/Motorola tests do not establish older MSM8916
+  WCNSS compatibility.
+- [OpenWrt Wi-Fi patch collection](https://github.com/akbar-npj/msm8916-openwrt/tree/6ad7f7f4c9233caa8fbc95405c3ba8b01bc9a375/openwrt-overlay/package/kernel/mac80211/patches/ath).
+  Adapted 450 (multicast programming only on associated STA with valid BSS),
+  459/461 (scan/RX band and survey guards, including missing current channel),
+  468 (do not permanently latch aggregation on transient TX BA failure),
+  471/472 (software CCMP AP GTK and correct RX decryption flags; OpenWrt
+  verified fresh ARP on another WCN3620 board),
+  a limited subset of 460/462 (clear failed scan start and ignore completion
+  without a pending scan), 473 (HAL short-message check), 474/475 (SMEM
+  reference cleanup on probe failure), and 477 (bound teardown after a dead
+  firmware timeout). Original patch authors are credited in the patch.
+  The full 15s asynchronous scan watchdog was not imported: a late firmware
+  indication could complete a subsequent scan without an identifier. No
+  AP+STA interface expansion, WPA3/PMF change, arbitrary debugfs writes,
+  thermal/power-control tuning, global cfg80211 changes, or unrelated
+  remoteproc recovery patches were imported. OpenWrt's RA=135 experiment
+  conflicts with the packet-loss patch's RA=0 and is not applied.
+
+The three WCN3620-specific defaults are independently selectable at module
+load (read-only in sysfs until reload/reboot):
+
+| Option | Default | Effect |
+| --- | --- | --- |
+| `wcn3620_disable_ps` | Y | Do not advertise mac80211 SUPPORTS_PS or HAL STA_POWERSAVE |
+| `wcn3620_stability_cfg` | Y | Select the 46-entry WCN3620 RA=0, BTC=2 table (other RF profiles unchanged) |
+| `wcn3620_sw_ap_gtk` | Y | Keep only AP CCMP group keys in software; unicast PTK stays in hardware |
+
+Compare the actual old B24 kernel against the new candidate on the same
+device, firmware, NV, channel, encryption, and phone. Use direct USB
+management (not Wi-Fi) for commands. Keep the known-working boot image and
+matching modules, and follow the temporary-boot/rollback procedure above;
+do not overwrite an existing kernel's module directory with an unmatched
+module. This patch changes neither wireless regulatory trust nor factory
+calibration, firmware, Bluetooth driver, cellular, or rootfs defaults.
+
+Read-only checks on the board after boot:
+
+```sh
+uname -r
+modinfo wcn36xx | grep -E 'filename:|vermagic:|wcn3620_'
+for p in wcn3620_disable_ps wcn3620_stability_cfg wcn3620_sw_ap_gtk; do
+  printf '%s=' "$p"; cat "/sys/module/wcn36xx/parameters/$p"
+done
+dmesg | grep -Ei 'JZ03 WCN3620|wcn36xx|wcnss|remoteproc'
+iw dev
+iw dev wlan0 get power_save
+iw dev wlan0 link
+iw dev wlan0 station dump
+journalctl -b -k --no-pager | grep -Ei 'wcn36xx|wcnss|beacon|scan|timeout|firmware'
+```
+
+Substitute the real interface name for wlan0. For AP mode, assess the
+client's link and fresh ARP/mDNS; `get power_save`/link output may not apply.
+Run at least 30 minutes of client-to-gateway pings, 10 minutes bidirectional
+iperf3, repeated idle/wake and reconnect, and Bluetooth/CarPlay traffic in
+both STA and WPA2 AP modes. Record packet loss, disconnects, throughput and
+firmware timeouts. Do not use a monitor interface on WCN3620 during this
+test (reported firmware hang in the referenced OpenWrt project).
+
+If the default arm regresses, use a persistent control file from USB SSH,
+e.g. `/etc/modprobe.d/jz03-wcn3620-test.conf`, with exactly one comparable
+change per reboot:
+
+```conf
+options wcn36xx wcn3620_disable_ps=0 wcn3620_stability_cfg=1 wcn3620_sw_ap_gtk=1
+```
+
+Next separately compare `wcn3620_disable_ps=1 wcn3620_stability_cfg=0
+wcn3620_sw_ap_gtk=1` and then `wcn3620_sw_ap_gtk=0` if AP broadcast fails.
+Remove the test file to restore defaults. Switching all three to zero
+restores the old per-chip options only; the generic safety fixes remain,
+so B24 is the true unpatched baseline. Retain both old and new module trees.

@@ -1,0 +1,423 @@
+Subject: [PATCH] wifi: WCN3620 stability candidates and WCN36XX recovery fixes
+
+Based on Reandy Nur Haqi's WCN3620 packet-loss v2:
+https://lore.kernel.org/linux-wireless/20261220-wcn36xx-wcn3620-v2-1-24904fad@gmail.com/
+
+And akbar-npj/msm8916-openwrt 6ad7f7f4c9233caa8fbc95405c3ba8b01bc9a375,
+patches 478, 450, 459, 461, 468, 471, 472 (Vladimir Bely),
+460/462 (safe subset), 473 (Shitalkumar Gandhi), 474/475 (Wei Fang),
+477 (atlr-engineering). Adapted to mainline 6.18/7.4 without OpenWrt
+backports, preserve independent WCN3620 load-time switches.
+The RA profile and station PS changes are candidates, not hardware-validated
+on JZ03. See BUILD.md for rationale and A/B procedure.
+
+--- a/drivers/net/wireless/ath/wcn36xx/main.c
++++ b/drivers/net/wireless/ath/wcn36xx/main.c
+@@ -32,6 +32,19 @@
+ unsigned int wcn36xx_dbg_mask;
+ module_param_named(debug_mask, wcn36xx_dbg_mask, uint, 0644);
+ MODULE_PARM_DESC(debug_mask, "Debugging mask");
++
++/* WCN3620 firmware stability candidates; reload/reboot for an A/B test. */
++bool wcn3620_disable_ps = true;
++module_param(wcn3620_disable_ps, bool, 0444);
++MODULE_PARM_DESC(wcn3620_disable_ps, "Disable WCN3620 station powersave (default Y)");
++
++bool wcn3620_stability_cfg = true;
++module_param(wcn3620_stability_cfg, bool, 0444);
++MODULE_PARM_DESC(wcn3620_stability_cfg, "WCN3620 dynamic RA off and PTA coexistence (default Y)");
++
++static bool wcn3620_sw_ap_gtk = true;
++module_param(wcn3620_sw_ap_gtk, bool, 0444);
++MODULE_PARM_DESC(wcn3620_sw_ap_gtk, "Use software CCMP group key on WCN3620 AP (default Y)");
+ 
+ #define CHAN2G(_freq, _idx) { \
+ 	.band = NL80211_BAND_2GHZ, \
+@@ -445,10 +458,13 @@
+ 		vif = wcn36xx_priv_to_vif(tmp);
+ 
+ 		/* FW handles MC filtering only when connected as STA */
+-		if (*total & FIF_ALLMULTI)
+-			wcn36xx_smd_set_mc_list(wcn, vif, NULL);
+-		else if (NL80211_IFTYPE_STATION == vif->type && tmp->sta_assoc)
+-			wcn36xx_smd_set_mc_list(wcn, vif, fp);
++		if (vif->type == NL80211_IFTYPE_STATION && tmp->sta_assoc &&
++		    tmp->bss_index != WCN36XX_HAL_BSS_INVALID_IDX) {
++			if (*total & FIF_ALLMULTI)
++				wcn36xx_smd_set_mc_list(wcn, vif, NULL);
++			else
++				wcn36xx_smd_set_mc_list(wcn, vif, fp);
++		}
+ 	}
+ 
+ 	mutex_unlock(&wcn->conf_mutex);
+@@ -514,6 +530,13 @@
+ 	wcn36xx_dbg_dump(WCN36XX_DBG_MAC, "KEY: ",
+ 			 key_conf->key,
+ 			 key_conf->keylen);
++
++	/* WCN3620 firmware AP group TX can silently lose ARP/DHCP/mDNS. */
++	if (wcn->rf_id == RF_IRIS_WCN3620 && wcn3620_sw_ap_gtk &&
++	    vif->type == NL80211_IFTYPE_AP &&
++	    key_conf->cipher == WLAN_CIPHER_SUITE_CCMP &&
++	    !(key_conf->flags & IEEE80211_KEY_FLAG_PAIRWISE))
++		return 1;
+ 
+ 	mutex_lock(&wcn->conf_mutex);
+ 
+@@ -631,6 +654,7 @@
+ 			   struct ieee80211_scan_request *hw_req)
+ {
+ 	struct wcn36xx *wcn = hw->priv;
++	int ret;
+ 
+ 	if (!wcn36xx_firmware_get_feat_caps(wcn->fw_feat_caps, SCAN_OFFLOAD)) {
+ 		/* fallback to mac80211 software scan */
+@@ -658,7 +682,13 @@
+ 	mutex_unlock(&wcn->scan_lock);
+ 
+ 	wcn36xx_smd_update_channel_list(wcn, &hw_req->req);
+-	return wcn36xx_smd_start_hw_scan(wcn, vif, &hw_req->req);
++	ret = wcn36xx_smd_start_hw_scan(wcn, vif, &hw_req->req);
++	if (ret) {
++		mutex_lock(&wcn->scan_lock);
++		wcn->scan_req = NULL;
++		mutex_unlock(&wcn->scan_lock);
++	}
++	return ret;
+ }
+ 
+ static void wcn36xx_cancel_hw_scan(struct ieee80211_hw *hw,
+@@ -1426,7 +1456,13 @@
+ 
+ 	ieee80211_hw_set(wcn->hw, TIMING_BEACON_ONLY);
+ 	ieee80211_hw_set(wcn->hw, AMPDU_AGGREGATION);
+-	ieee80211_hw_set(wcn->hw, SUPPORTS_PS);
++	if (wcn->rf_id != RF_IRIS_WCN3620 || !wcn3620_disable_ps)
++		ieee80211_hw_set(wcn->hw, SUPPORTS_PS);
++	if (wcn->rf_id == RF_IRIS_WCN3620)
++		wcn36xx_info("JZ03 WCN3620: powersave %s, stability cfg %s, software AP GTK %s\n",
++			     wcn3620_disable_ps ? "disabled" : "enabled",
++			     wcn3620_stability_cfg ? "enabled" : "disabled",
++			     wcn3620_sw_ap_gtk ? "enabled" : "disabled");
+ 	ieee80211_hw_set(wcn->hw, SIGNAL_DBM);
+ 	ieee80211_hw_set(wcn->hw, HAS_RATE_CONTROL);
+ 	ieee80211_hw_set(wcn->hw, SINGLE_SCAN_ON_ALL_BANDS);
+@@ -1502,13 +1538,15 @@
+ 			"tx-rings-empty", &wcn->tx_rings_empty_state_bit);
+ 	if (IS_ERR(wcn->tx_rings_empty_state)) {
+ 		wcn36xx_err("failed to get tx-rings-empty state\n");
+-		return PTR_ERR(wcn->tx_rings_empty_state);
++		ret = PTR_ERR(wcn->tx_rings_empty_state);
++		goto put_enable_handle;
+ 	}
+ 
+ 	mmio_node = of_parse_phandle(pdev->dev.parent->of_node, "qcom,mmio", 0);
+ 	if (!mmio_node) {
+ 		wcn36xx_err("failed to acquire qcom,mmio reference\n");
+-		return -EINVAL;
++		ret = -EINVAL;
++		goto put_empty_handle;
+ 	}
+ 
+ 	wcn->is_pronto = !!of_device_is_compatible(mmio_node, "qcom,pronto");
+@@ -1552,6 +1590,10 @@
+ 	iounmap(wcn->ccu_base);
+ put_mmio_node:
+ 	of_node_put(mmio_node);
++put_empty_handle:
++	qcom_smem_state_put(wcn->tx_rings_empty_state);
++put_enable_handle:
++	qcom_smem_state_put(wcn->tx_enable_state);
+ 	return ret;
+ }
+ 
+@@ -1644,6 +1686,8 @@
+ out_unmap:
+ 	iounmap(wcn->ccu_base);
+ 	iounmap(wcn->dxe_base);
++	qcom_smem_state_put(wcn->tx_rings_empty_state);
++	qcom_smem_state_put(wcn->tx_enable_state);
+ out_destroy_ept:
+ 	rpmsg_destroy_ept(wcn->smd_channel);
+ out_wq:
+@@ -1660,6 +1704,7 @@
+ 
+ 	release_firmware(wcn->nv);
+ 
++	WRITE_ONCE(wcn->removing, true);
+ 	ieee80211_unregister_hw(hw);
+ 
+ 	qcom_smem_state_put(wcn->tx_enable_state);
+--- a/drivers/net/wireless/ath/wcn36xx/smd.c
++++ b/drivers/net/wireless/ath/wcn36xx/smd.c
+@@ -81,6 +81,56 @@
+ 	WCN36XX_CFG_VAL(ENABLE_MCC_ADAPTIVE_SCHEDULER, 0),
+ 	WCN36XX_CFG_VAL(ENABLE_DYNAMIC_RA_START_RATE, 133), /* MCS 5 */
+ 	WCN36XX_CFG_VAL(LINK_FAIL_TX_CNT, 1000),
++};
++
++/* WCN3620 loses received frames with dynamic RA start and default BT coexistence. */
++static struct wcn36xx_cfg_val wcn3620_cfg_vals[] = {
++	WCN36XX_CFG_VAL(CURRENT_TX_ANTENNA, 1),
++	WCN36XX_CFG_VAL(CURRENT_RX_ANTENNA, 1),
++	WCN36XX_CFG_VAL(LOW_GAIN_OVERRIDE, 0),
++	WCN36XX_CFG_VAL(POWER_STATE_PER_CHAIN, 785),
++	WCN36XX_CFG_VAL(CAL_PERIOD, 5),
++	WCN36XX_CFG_VAL(CAL_CONTROL, 1),
++	WCN36XX_CFG_VAL(PROXIMITY, 0),
++	WCN36XX_CFG_VAL(NETWORK_DENSITY, 3),
++	WCN36XX_CFG_VAL(MAX_MEDIUM_TIME, 6000),
++	WCN36XX_CFG_VAL(MAX_MPDUS_IN_AMPDU, 64),
++	WCN36XX_CFG_VAL(RTS_THRESHOLD, 2347),
++	WCN36XX_CFG_VAL(SHORT_RETRY_LIMIT, 15),
++	WCN36XX_CFG_VAL(LONG_RETRY_LIMIT, 15),
++	WCN36XX_CFG_VAL(FRAGMENTATION_THRESHOLD, 8000),
++	WCN36XX_CFG_VAL(DYNAMIC_THRESHOLD_ZERO, 5),
++	WCN36XX_CFG_VAL(DYNAMIC_THRESHOLD_ONE, 10),
++	WCN36XX_CFG_VAL(DYNAMIC_THRESHOLD_TWO, 15),
++	WCN36XX_CFG_VAL(FIXED_RATE, 0),
++	WCN36XX_CFG_VAL(RETRYRATE_POLICY, 4),
++	WCN36XX_CFG_VAL(RETRYRATE_SECONDARY, 0),
++	WCN36XX_CFG_VAL(RETRYRATE_TERTIARY, 0),
++	WCN36XX_CFG_VAL(FORCE_POLICY_PROTECTION, 5),
++	WCN36XX_CFG_VAL(FIXED_RATE_MULTICAST_24GHZ, 1),
++	WCN36XX_CFG_VAL(FIXED_RATE_MULTICAST_5GHZ, 5),
++	WCN36XX_CFG_VAL(DEFAULT_RATE_INDEX_5GHZ, 5),
++	WCN36XX_CFG_VAL(MAX_BA_SESSIONS, 40),
++	WCN36XX_CFG_VAL(PS_DATA_INACTIVITY_TIMEOUT, 200),
++	WCN36XX_CFG_VAL(PS_ENABLE_BCN_FILTER, 1),
++	WCN36XX_CFG_VAL(PS_ENABLE_RSSI_MONITOR, 1),
++	WCN36XX_CFG_VAL(NUM_BEACON_PER_RSSI_AVERAGE, 20),
++	WCN36XX_CFG_VAL(STATS_PERIOD, 10),
++	WCN36XX_CFG_VAL(CFP_MAX_DURATION, 30000),
++	WCN36XX_CFG_VAL(FRAME_TRANS_ENABLED, 0),
++	WCN36XX_CFG_VAL(BA_THRESHOLD_HIGH, 128),
++	WCN36XX_CFG_VAL(MAX_BA_BUFFERS, 2560),
++	WCN36XX_CFG_VAL(DYNAMIC_PS_POLL_VALUE, 0),
++	WCN36XX_CFG_VAL(TX_PWR_CTRL_ENABLE, 1),
++	WCN36XX_CFG_VAL(ENABLE_CLOSE_LOOP, 1),
++	WCN36XX_CFG_VAL(ENABLE_LPWR_IMG_TRANSITION, 0),
++	WCN36XX_CFG_VAL(BTC_STATIC_LEN_LE_BT, 120000),
++	WCN36XX_CFG_VAL(BTC_STATIC_LEN_LE_WLAN, 30000),
++	WCN36XX_CFG_VAL(MAX_ASSOC_LIMIT, 10),
++	WCN36XX_CFG_VAL(ENABLE_MCC_ADAPTIVE_SCHEDULER, 0),
++	WCN36XX_CFG_VAL(ENABLE_DYNAMIC_RA_START_RATE, 0),
++	WCN36XX_CFG_VAL(LINK_FAIL_TX_CNT, 1000),
++	WCN36XX_CFG_VAL(BTC_EXECUTION_MODE, 2), /* PTA only */
+ };
+ 
+ static struct wcn36xx_cfg_val wcn3680_cfg_vals[] = {
+@@ -427,6 +477,10 @@
+ 		(struct wcn36xx_hal_msg_header *)wcn->hal_buf;
+ 	u16 req_type = hdr->msg_type;
+ 
++	/* Once teardown has timed out, don't wait again for dead WCNSS. */
++	if (wcn->fw_dead)
++		return -ETIME;
++
+ 	wcn36xx_dbg_dump(WCN36XX_DBG_SMD_DUMP, "HAL >>> ", wcn->hal_buf, len);
+ 
+ 	init_completion(&wcn->hal_rsp_compl);
+@@ -440,6 +494,8 @@
+ 		msecs_to_jiffies(HAL_MSG_TIMEOUT)) <= 0) {
+ 		wcn36xx_err("Timeout! No SMD response to req %d in %dms\n",
+ 			    req_type, HAL_MSG_TIMEOUT);
++		if (READ_ONCE(wcn->removing))
++			wcn->fw_dead = true;
+ 		ret = -ETIME;
+ 		goto out;
+ 	}
+@@ -616,7 +672,7 @@
+ 	int i;
+ 	size_t len;
+ 	int cfg_elements;
+-	static struct wcn36xx_cfg_val *cfg_vals;
++	const struct wcn36xx_cfg_val *cfg_vals;
+ 
+ 	mutex_lock(&wcn->hal_mutex);
+ 	INIT_HAL_MSG(msg_body, WCN36XX_HAL_START_REQ);
+@@ -632,6 +688,10 @@
+ 	if (wcn->rf_id == RF_IRIS_WCN3680) {
+ 		cfg_vals = wcn3680_cfg_vals;
+ 		cfg_elements = ARRAY_SIZE(wcn3680_cfg_vals);
++	} else if (wcn->rf_id == RF_IRIS_WCN3620 && wcn3620_stability_cfg) {
++		cfg_vals = wcn3620_cfg_vals;
++		cfg_elements = ARRAY_SIZE(wcn3620_cfg_vals);
++		wcn36xx_info("JZ03 WCN3620: RA start=0, BTC execution mode=2 (PTA)\n");
+ 	} else {
+ 		cfg_vals = wcn36xx_cfg_vals;
+ 		cfg_elements = ARRAY_SIZE(wcn36xx_cfg_vals);
+@@ -2440,7 +2500,8 @@
+ 	mutex_lock(&wcn->hal_mutex);
+ 	INIT_HAL_MSG(msg_body, WCN36XX_HAL_FEATURE_CAPS_EXCHANGE_REQ);
+ 
+-	wcn36xx_firmware_set_feat_caps(msg_body.feat_caps, STA_POWERSAVE);
++	if (wcn->rf_id != RF_IRIS_WCN3620 || !wcn3620_disable_ps)
++		wcn36xx_firmware_set_feat_caps(msg_body.feat_caps, STA_POWERSAVE);
+ 	if (wcn->rf_id == RF_IRIS_WCN3680) {
+ 		wcn36xx_firmware_set_feat_caps(msg_body.feat_caps, DOT11AC);
+ 		wcn36xx_firmware_set_feat_caps(msg_body.feat_caps, WLAN_CH144);
+@@ -2746,6 +2807,10 @@
+ 		fallthrough;
+ 	case WCN36XX_HAL_SCAN_IND_COMPLETED:
+ 		mutex_lock(&wcn->scan_lock);
++		if (!wcn->scan_req) {
++			mutex_unlock(&wcn->scan_lock);
++			break;
++		}
+ 		wcn->scan_req = NULL;
+ 		if (wcn->scan_aborted)
+ 			scan_info.aborted = true;
+@@ -3312,6 +3377,11 @@
+ 	struct ieee80211_hw *hw = priv;
+ 	struct wcn36xx *wcn = hw->priv;
+ 	struct wcn36xx_hal_ind_msg *msg_ind;
++
++	if (len < (int)sizeof(*msg_header)) {
++		wcn36xx_warn("Corrupted HAL message: length %d\n", len);
++		return 0;
++	}
+ 	wcn36xx_dbg_dump(WCN36XX_DBG_SMD_DUMP, "SMD <<< ", buf, len);
+ 
+ 	switch (msg_header->msg_type) {
+--- a/drivers/net/wireless/ath/wcn36xx/smd.h
++++ b/drivers/net/wireless/ath/wcn36xx/smd.h
+@@ -52,6 +52,9 @@
+ 
+ struct wcn36xx;
+ struct rpmsg_device;
++
++extern bool wcn3620_disable_ps;
++extern bool wcn3620_stability_cfg;
+ 
+ int wcn36xx_smd_open(struct wcn36xx *wcn);
+ void wcn36xx_smd_close(struct wcn36xx *wcn);
+--- a/drivers/net/wireless/ath/wcn36xx/txrx.c
++++ b/drivers/net/wireless/ath/wcn36xx/txrx.c
+@@ -275,17 +275,22 @@
+ static void wcn36xx_update_survey(struct wcn36xx *wcn, int rssi, int snr,
+ 				  int band, int freq)
+ {
+-	static struct ieee80211_channel *channel;
++	struct ieee80211_channel *channel;
+ 	struct ieee80211_supported_band *sband;
+ 	int idx;
+ 	int i;
+ 	u8 snr_sample = snr & 0xff;
+ 
++	if (band < 0 || band >= NUM_NL80211_BANDS)
++		return;
++	sband = wcn->hw->wiphy->bands[band];
++	if (!sband)
++		return;
++
+ 	idx = 0;
+ 	if (band == NL80211_BAND_5GHZ)
+ 		idx = wcn->hw->wiphy->bands[NL80211_BAND_2GHZ]->n_channels;
+ 
+-	sband = wcn->hw->wiphy->bands[band];
+ 	channel = sband->channels;
+ 
+ 	for (i = 0; i < sband->n_channels; i++, channel++) {
+@@ -295,6 +300,9 @@
+ 		}
+ 	}
+ 
++	if (i == sband->n_channels)
++		return;
++
+ 	spin_lock(&wcn->survey_lock);
+ 	wcn->chan_survey[idx].rssi = rssi;
+ 	wcn->chan_survey[idx].snr = snr;
+@@ -355,9 +363,12 @@
+ 	status.antenna = 1;
+ 	status.flag = 0;
+ 	status.rx_flags = 0;
+-	status.flag |= RX_FLAG_IV_STRIPPED |
+-		       RX_FLAG_MMIC_STRIPPED |
+-		       RX_FLAG_DECRYPTED;
++	/* Only report actual firmware decryption; software GTK needs mac80211. */
++	if (!bd->dpu_ne && !ieee80211_is_mgmt(hdr->frame_control) &&
++	    ieee80211_has_protected(hdr->frame_control))
++		status.flag |= RX_FLAG_IV_STRIPPED |
++			       RX_FLAG_MMIC_STRIPPED |
++			       RX_FLAG_DECRYPTED;
+ 
+ 	wcn36xx_dbg(WCN36XX_DBG_RX, "status.flags=%x\n", status.flag);
+ 
+@@ -367,7 +378,8 @@
+ 		 */
+ 		u8 hwch = (bd->reserved0 << 4) + bd->rx_ch;
+ 
+-		if (bd->rf_band != 1 && hwch <= sizeof(ab_rx_ch_map) && hwch >= 1) {
++		if (bd->rf_band != 1 && hwch <= sizeof(ab_rx_ch_map) && hwch >= 1 &&
++		    wcn->hw->wiphy->bands[NL80211_BAND_5GHZ]) {
+ 			status.band = NL80211_BAND_5GHZ;
+ 			status.freq = ieee80211_channel_to_frequency(ab_rx_ch_map[hwch - 1],
+ 								     status.band);
+@@ -376,9 +388,16 @@
+ 			status.freq = ieee80211_channel_to_frequency(hwch, status.band);
+ 		}
+ 	} else {
+-		status.band = WCN36XX_BAND(wcn);
+-		status.freq = WCN36XX_CENTER_FREQ(wcn);
+-	}
++		struct ieee80211_channel *chan = READ_ONCE(wcn->hw->conf.chandef.chan);
++
++		if (!chan)
++			goto drop;
++		status.band = chan->band;
++		status.freq = chan->center_freq;
++	}
++	if (status.band >= NUM_NL80211_BANDS ||
++	    !wcn->hw->wiphy->bands[status.band] || !status.freq)
++		goto drop;
+ 
+ 	wcn36xx_update_survey(wcn, status.signal, get_snr(bd),
+ 			      status.band, status.freq);
+@@ -489,6 +508,7 @@
+ 	struct ieee80211_hdr *hdr = (struct ieee80211_hdr *)skb->data;
+ 	struct ieee80211_sta *sta;
+ 	u8 *qc, tid;
++	int ret;
+ 
+ 	if (!conf_is_ht(&wcn->hw->conf))
+ 		return;
+@@ -511,7 +531,12 @@
+ 	if (sta_priv->non_agg_frame_ct++ >= WCN36XX_AMPDU_START_THRESH) {
+ 		sta_priv->ampdu_state[tid] = WCN36XX_AMPDU_START;
+ 		sta_priv->non_agg_frame_ct = 0;
+-		ieee80211_start_tx_ba_session(sta, tid, 0);
++		ret = ieee80211_start_tx_ba_session(sta, tid, 0);
++		if (ret && ret != -EBUSY)
++			sta_priv->ampdu_state[tid] = WCN36XX_AMPDU_NONE;
++		if (ret)
++			wcn36xx_dbg(WCN36XX_DBG_MAC,
++				    "start_tx_ba_session tid %d refused %d\n", tid, ret);
+ 	}
+ out_unlock:
+ 	spin_unlock(&sta_priv->ampdu_lock);
+@@ -572,6 +597,11 @@
+ 		bd->dpu_ne = 1;
+ 	}
+ 
++	/* mac80211 already encrypted frames with software-only group keys. */
++	if (!info->control.hw_key &&
++	    ieee80211_has_protected(hdr->frame_control))
++		bd->dpu_ne = 1;
++
+ 	if (ieee80211_is_any_nullfunc(hdr->frame_control)) {
+ 		/* Don't use a regular queue for null packet (no ampdu) */
+ 		bd->queue_id = WCN36XX_TX_U_WQ_ID;
+--- a/drivers/net/wireless/ath/wcn36xx/wcn36xx.h
++++ b/drivers/net/wireless/ath/wcn36xx/wcn36xx.h
+@@ -275,6 +275,8 @@
+ 	/* For synchronization of DXE resources from BH, IRQ and WQ contexts */
+ 	spinlock_t	dxe_lock;
+ 	bool                    queues_stopped;
++	bool			removing;
++	bool			fw_dead;
+ 
+ 	/* Memory pools */
+ 	struct wcn36xx_dxe_mem_pool mgmt_mem_pool;

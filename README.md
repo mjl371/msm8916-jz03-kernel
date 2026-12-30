@@ -130,3 +130,11 @@ gh workflow run cleanup-build-runs.yml -f dry_run=true
 ## 板级适配
 
 JZ03 与 JZ02 的灯和按键不同。红灯 GPIO6、绿灯 GPIO7 高有效，Reset GPIO8 低有效。USB 控制器和 PHY 共用 GPIO121 检测。GPIO21 默认低电平选择实体卡槽，GPIO20 保持不变。4G 版通过 `modem@4080000` 兼容现有 LK1ST。
+
+### WCN3620 Wi-Fi instability test
+
+The 6.18 and 7.4 builds include separately switchable WCN3620 power-save,
+rate-adaptation/Bluetooth-coexistence and WPA2 AP group-key fixes, plus
+selected driver robustness fixes. See [Wi-Fi stability candidates and
+A/B test instructions](BUILD.md#wcn3620-wi-fi-stability-candidate-2026-12-31).
+The new driver requires real JZ03 Wi-Fi/Bluetooth stability testing.

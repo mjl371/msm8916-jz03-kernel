@@ -70,6 +70,9 @@ test "$(git -C "$SRC" rev-parse HEAD)" = "$EXPECTED" || {
 }
 test "$(git -C "$SRC" rev-parse "v$KVER^{commit}")" = "$EXPECTED"
 export KBUILD_BUILD_TIMESTAMP="$(git -C "$SRC" show -s --format=%cI HEAD)"
+# Context-checked WCN3620 Wi-Fi stability candidates.
+bash "$BASE/scripts/apply-wcn36xx.sh" "$SRC"
+wifi_patch="$BASE/scripts/patches/wcn36xx-jz03-stability.patch"
 # Verify the upstream delay before building: equivalent to OpenXPlay 5.15 fix 5d44ab9e2042.
 grep -F 'usleep_range(1000, 10000);' "$SRC/drivers/bluetooth/btqcomsmd.c"
 soc="$SRC/arch/arm64/boot/dts/qcom/msm8916.dtsi"
@@ -145,6 +148,14 @@ depmod -b "$STAGE" "$release"
 for mod in usb_f_fs libcomposite btqcomsmd rfcomm wcn36xx usb_f_mass_storage usb_f_rndis qcom_q6v5_mss qcom_bam_dmux rpmsg_wwan_ctrl nf_conntrack nf_nat nft_ct nft_nat nft_masq nft_reject nft_reject_ipv4 nft_reject_ipv6 nft_reject_inet nf_reject_ipv4 nf_reject_ipv6 nf_conntrack_ftp nf_conntrack_irc nf_conntrack_sip nf_conntrack_tftp nf_conntrack_pptp nf_conntrack_h323 nf_nat_ftp nf_nat_irc nf_nat_sip nf_nat_tftp nf_nat_pptp nf_nat_h323; do
   find "$STAGE/lib/modules/$release" -name "$mod.ko*" | grep -q .
 done
+# Confirm the packaged driver has the independent load-time A/B controls.
+wifi_module=$(find "$STAGE/lib/modules/$release" -name 'wcn36xx.ko*' -print -quit)
+test -n "$wifi_module"
+modinfo -F parm "$wifi_module" > "$DIST/wcn36xx-parameters.txt"
+for param in wcn3620_disable_ps wcn3620_stability_cfg wcn3620_sw_ap_gtk; do
+  grep -qE "^$param:" "$DIST/wcn36xx-parameters.txt"
+done
+echo "Verified WCN3620 Wi-Fi stability parameters in packaged wcn36xx module"
 cp "$OBJ/arch/arm64/boot/Image" "$DIST/Image"
 cp "$OBJ/arch/arm64/boot/Image.gz" "$DIST/Image.gz"
 cp "$OBJ/arch/arm64/boot/dts/qcom/msm8916-jz03.dtb" "$DIST/"
@@ -163,6 +174,8 @@ printf '%s\n' "$release" > "$DIST/kernel-release.txt"
   echo "builder_commit=$(git -C "$BASE" rev-parse HEAD)"
   echo "kernelrelease=$release"
   echo "variant=$VARIANT"
+  echo "wifi_stability_patch_sha256=$(sha256sum "$wifi_patch" | cut -d' ' -f1)"
+  echo "wifi_stability_status=compile-tested candidate; JZ03 hardware validation required"
   echo "build_number=$BUILD_NUMBER"
   echo "run_attempt=${GITHUB_RUN_ATTEMPT:-1}"
   echo "built_at_utc=$(date -u +%FT%TZ)"
